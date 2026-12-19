@@ -13,6 +13,9 @@ void drawLoadingScreen(unsigned long durationMs);
 void printCenteredText(String text, uint8_t size);
 uint8_t mouseSensitivity = 5;
 uint8_t scrollSensitivity = 1;
+bool mouseAccelerationEnabled = false;
+uint8_t mouseAccelerationRate = 5;
+bool orientationFlipped = false;
 bool settingsDirty = false;
 uint16_t flappyHighScore = 0;
 
@@ -20,6 +23,12 @@ void loadSettingsFromNVS() {
   preferences.begin("game_cfg", true);
   mouseSensitivity = preferences.getUChar("mouseSens", 5);
   scrollSensitivity = preferences.getUChar("scrollSens", 1);
+  mouseAccelerationEnabled = preferences.getBool("mouseAccel", false);
+  mouseAccelerationRate = preferences.getUChar("mouseAccelRate", 5);
+  orientationFlipped = preferences.getBool("flipOrient", false);
+  if (mouseAccelerationRate < 1 || mouseAccelerationRate > 10) {
+    mouseAccelerationRate = 5;
+  }
   flappyHighScore = preferences.getUShort("flappyHigh", 0);
   preferences.end();
 }
@@ -28,6 +37,9 @@ void saveSettingsToNVS() {
   preferences.begin("game_cfg", false);
   preferences.putUChar("mouseSens", mouseSensitivity);
   preferences.putUChar("scrollSens", scrollSensitivity);
+  preferences.putBool("mouseAccel", mouseAccelerationEnabled);
+  preferences.putUChar("mouseAccelRate", mouseAccelerationRate);
+  preferences.putBool("flipOrient", orientationFlipped);
   preferences.putUShort("flappyHigh", flappyHighScore);
   preferences.end();
   settingsDirty = false;
@@ -44,6 +56,28 @@ const uint8_t ld = 7;
 const uint8_t ll = 4;
 const uint8_t lr = 6;
 const uint8_t ls = 15;
+
+uint8_t mappedButtonPin(uint8_t pin) {
+  if (!orientationFlipped) {
+    return pin;
+  }
+  if (pin == ru) return ld;
+  if (pin == rd) return lu;
+  if (pin == rl) return lr;
+  if (pin == rr) return ll;
+  if (pin == rs) return ls;
+  if (pin == lu) return rd;
+  if (pin == ld) return ru;
+  if (pin == ll) return rr;
+  if (pin == lr) return rl;
+  if (pin == ls) return rs;
+  return pin;
+}
+
+int readButton(uint8_t pin) {
+  return digitalRead(mappedButtonPin(pin));
+}
+
 unsigned long cnt = 0;
 struct FlappyPipe {
   int x;
@@ -54,7 +88,7 @@ struct FlappyPipe {
 bool flappyStarted = false;
 bool flappyGameOver = false;
 bool flappyPaused = false;
-int flappyBirdY = 24;
+int flappyBirdY = 0;
 int flappyBirdVy = 0;
 int flappyScore = 0;
 unsigned long flappyLastFrame = 0;
@@ -64,7 +98,7 @@ FlappyPipe flappyPipes[3];
 void startFlappyGame() {
   flappyStarted = true;
   flappyGameOver = false;
-  flappyBirdY = 24;
+  flappyBirdY = 0;
   flappyBirdVy = 0;
   flappyScore = 0;
   flappyLastFrame = millis();
@@ -72,8 +106,8 @@ void startFlappyGame() {
   flappyPauseUntil = millis() + 1400;
   for (int i = 0; i < 3; i++) {
     flappyPipes[i].x = 90 + i * 58;
-    flappyPipes[i].gapY = random(12, 40);
-    flappyPipes[i].gapHeight = 28;
+    flappyPipes[i].gapY = random(4, 19);
+    flappyPipes[i].gapHeight = 36;
   }
 }
 
@@ -90,6 +124,23 @@ bool flappyCollides(int pipeX, int pipeGapY, int pipeGapHeight) {
   return birdBottom >= 54;
 }
 
+void drawFlappyBird() {
+  int y = flappyBirdY;
+  bool wingsUp = (millis() / 120) % 2 == 0;
+  if (wingsUp) {
+    display.fillTriangle(20, y + 4, 23, y, 26, y + 4, SSD1306_WHITE);
+    display.drawLine(22, y + 4, 23, y + 2, SSD1306_BLACK);
+  } else {
+    display.fillTriangle(20, y + 4, 23, y + 8, 26, y + 4, SSD1306_WHITE);
+    display.drawLine(22, y + 4, 23, y + 6, SSD1306_BLACK);
+  }
+  display.fillTriangle(20, y + 4, 17, y + 2, 18, y + 6, SSD1306_WHITE);
+  display.fillRoundRect(19, y + 3, 9, 5, 2, SSD1306_WHITE);
+  display.fillCircle(26, y + 3, 3, SSD1306_WHITE);
+  display.drawPixel(27, y + 2, SSD1306_BLACK);
+  display.fillTriangle(28, y + 3, 31, y + 4, 28, y + 5, SSD1306_WHITE);
+}
+
 void drawFlappyGame(bool showPausePrompt = false) {
   display.clearDisplay();
   display.drawLine(0, 54, 127, 54, SSD1306_WHITE);
@@ -98,9 +149,12 @@ void drawFlappyGame(bool showPausePrompt = false) {
     int gapY = flappyPipes[i].gapY;
     int gapH = flappyPipes[i].gapHeight;
     display.fillRect(x, 0, 6, gapY, SSD1306_WHITE);
-    display.fillRect(x, gapY + gapH, 6, 64 - (gapY + gapH), SSD1306_WHITE);
+    int lowerPipeY = gapY + gapH;
+    if (lowerPipeY < 54) {
+      display.fillRect(x, lowerPipeY, 6, 54 - lowerPipeY, SSD1306_WHITE);
+    }
   }
-  display.fillRect(20, flappyBirdY, 8, 8, SSD1306_WHITE);
+  drawFlappyBird();
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
   display.setCursor(2, 56);
@@ -134,58 +188,121 @@ void drawFlappyGameOver() {
 
 const String modes[6]{ "menu", "DinoGame", "Tetris", "FlappyBird", "Mouse", "Settings" };
 int mode = 0;
+bool waitForMenuRelease = false;
 const String viewingModes[5]{ "DinoGame", "Tetris", "FlappyBird", "Mouse", "Settings" };
 int viewingMode = 0;
-const String SettingsOptions[3]{ "Mouse Sensitivity", "Scroll Sensitivity", "Back" };
+const String SettingsOptions[6]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Back" };
 int settingsOption = 0;
-const String viewingSettingsOptions[3]{ "Mouse Sensitivity", "Scroll Sensitivity", "Back" };
+bool waitForSettingsRelease = false;
+const String viewingSettingsOptions[6]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Back" };
 int viewingSettingsOption = 0;
 
 //function pointer array for settings--------------------------------
 typedef void (*settingsFunctions)();
 
+void returnToSettings() {
+  settingsOption = 0;
+  waitForSettingsRelease = true;
+}
+
 void changeMouseSensitivity() {
   if (cnt % 20 == 0) {
-    if(digitalRead(ru) == LOW){
+    if(readButton(ru) == LOW){
       mouseSensitivity++;
       if(mouseSensitivity > 10){
         mouseSensitivity = 10;
       }
       settingsDirty = true;
     }
-    if(digitalRead(rd) == LOW){
+    if(readButton(rd) == LOW){
       mouseSensitivity--;
       if(mouseSensitivity < 1){
         mouseSensitivity = 1;
       }
       settingsDirty = true;
     }
-    if(digitalRead(rs) == LOW){
-      mode = 5;
+    if(readButton(rs) == LOW){
+      returnToSettings();
     }
     printCenteredText("Mouse Sensitivity: " + String(mouseSensitivity), 1);
   }
 }
 void changeScrollSensitivity() {
   if (cnt % 20 == 0) {
-    if(digitalRead(ru) == LOW){
+    if(readButton(ru) == LOW){
       scrollSensitivity++;
       if(scrollSensitivity > 10){
         scrollSensitivity = 10;
       }
       settingsDirty = true;
     }
-    if(digitalRead(rd) == LOW){
+    if(readButton(rd) == LOW){
       scrollSensitivity--;
       if(scrollSensitivity < 1){
         scrollSensitivity = 1;
       }
       settingsDirty = true;
     }
-    if(digitalRead(rs) == LOW){
-      mode = 5;
+    if(readButton(rs) == LOW){
+      returnToSettings();
     }
     printCenteredText("Scroll Sensitivity: " + String(scrollSensitivity), 1);
+  }
+}
+void changeMouseAcceleration() {
+  if (cnt % 20 == 0) {
+    if (readButton(ru) == LOW) {
+      mouseAccelerationEnabled = true;
+      settingsDirty = true;
+    }
+    if (readButton(rd) == LOW) {
+      mouseAccelerationEnabled = false;
+      settingsDirty = true;
+    }
+    if (readButton(rs) == LOW) {
+      returnToSettings();
+    }
+    printCenteredText(String("Acceleration: ") + (mouseAccelerationEnabled ? "On" : "Off"), 1);
+  }
+}
+void changeMouseAccelerationRate() {
+  if (cnt % 20 == 0) {
+    if (readButton(ru) == LOW) {
+      if (mouseAccelerationRate < 10) {
+        mouseAccelerationRate++;
+        settingsDirty = true;
+      }
+    }
+    if (readButton(rd) == LOW) {
+      if (mouseAccelerationRate > 1) {
+        mouseAccelerationRate--;
+        settingsDirty = true;
+      }
+    }
+    if (readButton(rs) == LOW) {
+      returnToSettings();
+    }
+    printCenteredText("Accel Rate: " + String(mouseAccelerationRate), 1);
+  }
+}
+void changeOrientation() {
+  if (cnt % 20 == 0) {
+    bool upPressed = readButton(ru) == LOW;
+    bool downPressed = readButton(rd) == LOW;
+    bool confirmPressed = readButton(rs) == LOW;
+    if (upPressed) {
+      orientationFlipped = true;
+      settingsDirty = true;
+    }
+    if (downPressed) {
+      orientationFlipped = false;
+      settingsDirty = true;
+    }
+    display.setRotation(orientationFlipped ? 0 : 2);
+    if (confirmPressed) {
+      returnToSettings();
+    }
+    printCenteredText(String("Flip: ") + (orientationFlipped ? "On" : "Off"), 1);
   }
 }
 void back() {
@@ -194,11 +311,15 @@ void back() {
   }
   mode = 0;                 // return to main menu
   settingsOption = 0;
+  waitForMenuRelease = true;
 }
 
 const settingsFunctions settingsFunctionList[] = {
   changeMouseSensitivity,
   changeScrollSensitivity,
+  changeMouseAcceleration,
+  changeMouseAccelerationRate,
+  changeOrientation,
   back
 };
 
@@ -231,11 +352,11 @@ void FlappyBird() {
 
   if (flappyGameOver) {
     drawFlappyGameOver();
-    if (!digitalRead(rs)) {
+    if (!readButton(rs)) {
       startFlappyGame();
       delay(200);
     }
-    if (!digitalRead(ls)) {
+    if (!readButton(ls)) {
       mode = 0;
       viewingMode = 0;
       flappyStarted = false;
@@ -246,10 +367,10 @@ void FlappyBird() {
   }
 
   unsigned long now = millis();
-  if (now - flappyLastFrame > 50) {
+  if (now - flappyLastFrame > 70) {
     flappyLastFrame = now;
-    if (!digitalRead(ru) && flappyBirdY > 0) {
-      flappyBirdVy = -6;
+    if (!readButton(ru) && flappyBirdY > 0) {
+      flappyBirdVy = -4;
     }
     flappyBirdVy += 1;
     flappyBirdY += flappyBirdVy;
@@ -257,11 +378,18 @@ void FlappyBird() {
       flappyBirdY = 0;
       flappyBirdVy = 0;
     }
+    int pipeSpeed = 2;
+    if (flappyScore > 20) {
+      pipeSpeed += (flappyScore - 20 + 4) / 5;
+    }
+    if (pipeSpeed > 6) {
+      pipeSpeed = 6;
+    }
     for (int i = 0; i < 3; i++) {
-      flappyPipes[i].x -= 4;
+      flappyPipes[i].x -= pipeSpeed;
       if (flappyPipes[i].x < -6) {
         flappyPipes[i].x = 128;
-        flappyPipes[i].gapY = random(12, 40);
+        flappyPipes[i].gapY = random(4, 19);
         flappyScore++;
         if (flappyScore > flappyHighScore) {
           flappyHighScore = flappyScore;
@@ -277,46 +405,92 @@ void FlappyBird() {
 }
 
 //mouse emulator--------------------------------
+int mouseMovementSpeed() {
+  static uint8_t speed = 1;
+  static unsigned long lastAcceleration = 0;
+  static bool wasEnabled = false;
+  static uint8_t previousRate = 5;
+  unsigned long now = millis();
+  uint8_t startingSpeed = 1;
+  unsigned long accelerationInterval = 200;
+
+  if (mouseAccelerationRate < 5) {
+    accelerationInterval += (5 - mouseAccelerationRate) * 75;
+  } else if (mouseAccelerationRate > 5) {
+    accelerationInterval -= (mouseAccelerationRate - 5) * 25;
+    startingSpeed += (mouseAccelerationRate - 5 + 2) / 3;
+  }
+
+  if (!mouseAccelerationEnabled) {
+    speed = startingSpeed;
+    lastAcceleration = now;
+    wasEnabled = false;
+    return mouseSensitivity;
+  }
+  if (!wasEnabled || previousRate != mouseAccelerationRate) {
+    speed = startingSpeed;
+    lastAcceleration = now;
+    wasEnabled = true;
+    previousRate = mouseAccelerationRate;
+  }
+
+  bool moving = readButton(ru) == LOW || readButton(rd) == LOW ||
+                readButton(rl) == LOW || readButton(rr) == LOW;
+  if (!moving) {
+    speed = startingSpeed;
+    lastAcceleration = now;
+  } else if (speed < mouseSensitivity && now - lastAcceleration >= accelerationInterval) {
+    speed++;
+    lastAcceleration = now;
+  }
+  if (speed > mouseSensitivity) {
+    speed = mouseSensitivity;
+  }
+  return speed;
+}
+
 void MouseEmulator() {
   static unsigned long exitHoldStart = 0;
-  if(digitalRead(rs) == LOW && digitalRead(ls) == LOW){
+  if(readButton(rs) == LOW && readButton(ls) == LOW){
     if (exitHoldStart == 0) {
       exitHoldStart = millis();
     }
     if (millis() - exitHoldStart > 200) {
       mode = 0;
+      waitForMenuRelease = true;
     }
   } else {
     exitHoldStart = 0;
   }
 
-  if(!digitalRead(ru)){
-    Mouse.move(0, -mouseSensitivity);
+  int movementSpeed = mouseMovementSpeed();
+  if(!readButton(ru)){
+    Mouse.move(0, -movementSpeed);
   }
-  if(!digitalRead(rd)){
-    Mouse.move(0, mouseSensitivity);
+  if(!readButton(rd)){
+    Mouse.move(0, movementSpeed);
   }
-  if(!digitalRead(rl)){
-    Mouse.move(-mouseSensitivity, 0);
+  if(!readButton(rl)){
+    Mouse.move(-movementSpeed, 0);
   }
-  if(!digitalRead(rr)){
-    Mouse.move(mouseSensitivity, 0);
+  if(!readButton(rr)){
+    Mouse.move(movementSpeed, 0);
   }
-  if(!digitalRead(lu)){
+  if(!readButton(lu)){
     Mouse.move(0, 0, scrollSensitivity);
   }
-  if(!digitalRead(ld)){
+  if(!readButton(ld)){
     Mouse.move(0, 0, -scrollSensitivity);
   }
   //left click--------------------------------
-  if(!digitalRead(ll)){
+  if(!readButton(ll)){
     Mouse.press(MOUSE_LEFT);
   }
   else{
     Mouse.release(MOUSE_LEFT);
   }
   //right click--------------------------------
-  if(!digitalRead(lr)){
+  if(!readButton(lr)){
     Mouse.press(MOUSE_RIGHT);
     delay(20);
     Mouse.release(MOUSE_RIGHT);
@@ -326,29 +500,35 @@ void MouseEmulator() {
 }
 //settings-----------------------------------------
 void Settings() {
-  if(mode == 5){
-    if(cnt % 20 == 0){
-      if (digitalRead(rs) == LOW) {
-        settingsOption = viewingSettingsOption + 1;
+  if (mode == 5 && cnt % 20 == 0) {
+    if (waitForSettingsRelease) {
+      if (readButton(rs) == HIGH) {
+        waitForSettingsRelease = false;
       }
-      if (digitalRead(rr) == LOW) {
+      return;
+    }
+
+    if (settingsOption == 0) {
+      if (readButton(rs) == LOW) {
+        settingsOption = viewingSettingsOption + 1;
+        waitForSettingsRelease = true;
+        return;
+      }
+      if (readButton(rr) == LOW) {
         viewingSettingsOption++;
         if (viewingSettingsOption >= ARRAY_LENGTH(viewingSettingsOptions)) {
           viewingSettingsOption = 0;
         }
       }
-      if (digitalRead(rl) == LOW) {
+      if (readButton(rl) == LOW) {
         viewingSettingsOption--;
         if (viewingSettingsOption < 0) {
           viewingSettingsOption = ARRAY_LENGTH(viewingSettingsOptions) - 1;
         }
       }
-      if (settingsOption > 0) {
-        settingsFunctionList[viewingSettingsOption]();
-      }
-      else {
-        printCenteredText(viewingSettingsOptions[viewingSettingsOption], 1);
-      }
+      printCenteredText(viewingSettingsOptions[viewingSettingsOption], 1);
+    } else {
+      settingsFunctionList[settingsOption - 1]();
     }
   }
 }
@@ -362,6 +542,11 @@ const games gameList[] = {
 };
 
 void setup() {
+  const uint8_t buttonPins[] = { ru, rd, rl, rr, rs, lu, ld, ll, lr, ls };
+  for (uint8_t i = 0; i < ARRAY_LENGTH(buttonPins); i++) {
+    pinMode(buttonPins[i], INPUT_PULLUP);
+  }
+
   bool i2c_init = Wire.begin(16, 17);
   if (!i2c_init) {
     Serial.println("I2C initialization failed");
@@ -382,7 +567,7 @@ void setup() {
   USB.begin();
   loadSettingsFromNVS();
   delay(500);
-  display.setRotation(2);
+  display.setRotation(orientationFlipped ? 0 : 2);
   randomSeed(analogRead(1));
   drawLoadingScreen(random(1500, 2500));
 }
@@ -392,17 +577,24 @@ void loop() {
   delay(5);
   //-------------------------logic for changing states-----------------------------
   if (mode == 0) {
-    if (cnt % 15 == 0) {
-      if (digitalRead(rs) == LOW) {
-        mode = viewingMode + 1;
+    if (waitForMenuRelease) {
+      if (readButton(rs) == HIGH && readButton(ls) == HIGH) {
+        waitForMenuRelease = false;
       }
-      if (digitalRead(rr) == LOW) {
+    } else if (cnt % 15 == 0) {
+      if (readButton(rs) == LOW) {
+        mode = viewingMode + 1;
+        if (mode == 5) {
+          waitForSettingsRelease = true;
+        }
+      }
+      if (readButton(rr) == LOW) {
         viewingMode++;
         if (viewingMode >= ARRAY_LENGTH(viewingModes)) {
           viewingMode = 0;
         }
       }
-      if (digitalRead(rl) == LOW) {
+      if (readButton(rl) == LOW) {
         viewingMode--;
         if (viewingMode < 0) {
           viewingMode = ARRAY_LENGTH(viewingModes) - 1;
