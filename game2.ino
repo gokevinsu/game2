@@ -17,7 +17,24 @@ bool mouseAccelerationEnabled = false;
 uint8_t mouseAccelerationRate = 5;
 bool orientationFlipped = false;
 bool settingsDirty = false;
-uint16_t flappyHighScore = 0;
+bool highScoresDirty = false;
+uint32_t flappyHighScore = 0;
+uint32_t dinoHighScore = 0;
+uint32_t game2048BestScore = 0;
+const uint8_t max2048Saves = 8;
+const uint8_t no2048SaveSlot = 255;
+const char *const save2048Keys[max2048Saves] = {
+  "2048S0", "2048S1", "2048S2", "2048S3",
+  "2048S4", "2048S5", "2048S6", "2048S7"
+};
+const char *const last2048GameKey = "2048Last";
+const char *const last2048SlotKey = "2048LastSlot";
+struct Saved2048Game {
+  uint32_t tiles[16];
+  uint32_t highestTile;
+  uint8_t gameOver;
+};
+uint8_t saved2048Count = 0;
 
 void loadSettingsFromNVS() {
   preferences.begin("game_cfg", true);
@@ -29,7 +46,19 @@ void loadSettingsFromNVS() {
   if (mouseAccelerationRate < 1 || mouseAccelerationRate > 10) {
     mouseAccelerationRate = 5;
   }
-  flappyHighScore = preferences.getUShort("flappyHigh", 0);
+  flappyHighScore = preferences.getUInt("flappyHigh", 0);
+  if (flappyHighScore == 0) {
+    flappyHighScore = preferences.getUShort("flappyHigh", 0);
+  }
+  dinoHighScore = preferences.getUInt("dinoHigh", 0);
+  if (dinoHighScore == 0) {
+    dinoHighScore = preferences.getUShort("dinoHigh", 0);
+  }
+  game2048BestScore = preferences.getUInt("2048BestTile", 0);
+  saved2048Count = preferences.getUChar("2048Slots", 0);
+  if (saved2048Count > max2048Saves) {
+    saved2048Count = max2048Saves;
+  }
   preferences.end();
 }
 
@@ -40,9 +69,12 @@ void saveSettingsToNVS() {
   preferences.putBool("mouseAccel", mouseAccelerationEnabled);
   preferences.putUChar("mouseAccelRate", mouseAccelerationRate);
   preferences.putBool("flipOrient", orientationFlipped);
-  preferences.putUShort("flappyHigh", flappyHighScore);
+  preferences.putUInt("flappyHigh", flappyHighScore);
+  preferences.putUInt("dinoHigh", dinoHighScore);
+  preferences.putUInt("2048BestTile", game2048BestScore);
   preferences.end();
   settingsDirty = false;
+  highScoresDirty = false;
 }
 
 const uint8_t ru = 12;
@@ -90,7 +122,8 @@ bool flappyGameOver = false;
 bool flappyPaused = false;
 int flappyBirdY = 0;
 int flappyBirdVy = 0;
-int flappyScore = 0;
+uint32_t flappyScore = 0;
+uint32_t flappyPipesPassed = 0;
 unsigned long flappyLastFrame = 0;
 unsigned long flappyPauseUntil = 0;
 FlappyPipe flappyPipes[3];
@@ -101,6 +134,7 @@ void startFlappyGame() {
   flappyBirdY = 0;
   flappyBirdVy = 0;
   flappyScore = 0;
+  flappyPipesPassed = 0;
   flappyLastFrame = millis();
   flappyPaused = true;
   flappyPauseUntil = millis() + 1400;
@@ -186,10 +220,10 @@ void drawFlappyGameOver() {
 }
 
 
-const String modes[6]{ "menu", "DinoGame", "Tetris", "FlappyBird", "Mouse", "Settings" };
+const String modes[6]{ "menu", "DinoGame", "2048", "FlappyBird", "Mouse", "Settings" };
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[5]{ "DinoGame", "Tetris", "FlappyBird", "Mouse", "Settings" };
+const String viewingModes[5]{ "DinoGame", "2048", "FlappyBird", "Mouse", "Settings" };
 int viewingMode = 0;
 const String SettingsOptions[6]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Back" };
 int settingsOption = 0;
@@ -327,15 +361,1332 @@ const settingsFunctions settingsFunctionList[] = {
 typedef void (*games)();
 
 //dino game--------------------------------
-void DinoGame() {
-  
+const unsigned char dinoBitmap[] PROGMEM = {
+  0x00, 0xFC, 0x01, 0xFE, 0x01, 0xBE, 0x01, 0xFE,
+  0x01, 0xF0, 0x01, 0xFC, 0x83, 0xE0, 0x87, 0xF8,
+  0xCF, 0xE8, 0xFF, 0xE0, 0x7F, 0xC0, 0x3F, 0x80,
+  0x1D, 0x80, 0x18, 0x80, 0x10, 0x80, 0x18, 0xC0
+};
+const unsigned char pteroUpBitmap[] PROGMEM = {
+  0x0c, 0x00, 0x0e, 0x00, 0x0f, 0x00, 0x0f, 0x80,
+  0x1f, 0x80, 0x3f, 0x80, 0x7f, 0xc0, 0xff, 0xf0,
+  0x3f, 0xf8, 0x0f, 0xfc, 0x03, 0xfc, 0x00, 0x7e,
+  0x00, 0x1c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+const unsigned char pteroDownBitmap[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x18, 0x00, 0x3c, 0x00, 0x7e, 0x00, 0xff, 0xf0,
+  0x3f, 0xf8, 0x0f, 0xfc, 0x03, 0xfc, 0x03, 0xee,
+  0x03, 0xc0, 0x03, 0x80, 0x03, 0x00, 0x02, 0x00
+};
+const int dinoGroundY = 54;
+const int dinoX = 10;
+const int dinoWidth = 16;
+const int dinoHeight = 16;
+const int dinoDuckHeight = 9;
+const int dinoFlyerWidth = 16;
+const int dinoFlyerHeight = 16;
+struct DinoCactus {
+  int offset;
+  int width;
+  int height;
+};
+struct DinoObstacle {
+  int x;
+  bool hasFlyingDino;
+  int flyingDinoY;
+  uint8_t cactusCount;
+  DinoCactus cacti[3];
+};
+const uint8_t dinoObstacleSlots = 3;
+DinoObstacle dinoObstacles[dinoObstacleSlots];
+bool dinoStarted = false;
+bool dinoGameOver = false;
+float dinoY = dinoGroundY - dinoHeight;
+float dinoVy = 0;
+float dinoJumpScale = 1.0f;
+uint32_t dinoScore = 0;
+uint32_t dinoWavesPassed = 0;
+bool dinoJumpWasPressed = false;
+bool dinoDucking = false;
+unsigned long dinoLastFrame = 0;
+
+void spawnDinoObstacle(uint8_t obstacleIndex, int x) {
+  DinoObstacle &obstacle = dinoObstacles[obstacleIndex];
+  obstacle.x = x;
+  obstacle.hasFlyingDino = random(0, 4) == 0;
+  if (obstacle.hasFlyingDino) {
+    obstacle.cactusCount = 0;
+    obstacle.flyingDinoY = dinoGroundY - random(25, 30);
+    return;
+  }
+
+  obstacle.cactusCount = random(1, 4);
+  int offset = 0;
+  for (uint8_t i = 0; i < obstacle.cactusCount; i++) {
+    obstacle.cacti[i].offset = offset;
+    obstacle.cacti[i].width = random(7, 10);
+    obstacle.cacti[i].height = random(12, 21);
+    offset += obstacle.cacti[i].width + random(2, 5);
+  }
 }
-//tetris--------------------------------
-void Tetris() {
-  
+
+int dinoObstacleWidth(uint8_t obstacleIndex) {
+  const DinoObstacle &obstacle = dinoObstacles[obstacleIndex];
+  if (obstacle.hasFlyingDino) {
+    return dinoFlyerWidth;
+  }
+  const DinoCactus &lastCactus = obstacle.cacti[obstacle.cactusCount - 1];
+  return lastCactus.offset + lastCactus.width;
+}
+
+int dinoObstacleSpeed() {
+  uint32_t speed = 4 + dinoWavesPassed / 8;
+  return speed > 7 ? 7 : (int)speed;
+}
+
+void spawnInitialDinoObstacles() {
+  int nextX = 128;
+  for (uint8_t i = 0; i < dinoObstacleSlots; i++) {
+    spawnDinoObstacle(i, nextX);
+    nextX += dinoObstacleWidth(i) + dinoObstacleSpeed() * random(12, 29);
+  }
+}
+
+void startDinoGame() {
+  dinoStarted = true;
+  dinoGameOver = false;
+  dinoY = dinoGroundY - dinoHeight;
+  dinoVy = 0;
+  dinoJumpScale = 1.0f;
+  dinoDucking = false;
+  dinoScore = 0;
+  dinoWavesPassed = 0;
+  spawnInitialDinoObstacles();
+  dinoJumpWasPressed = readButton(ru) == LOW;
+  dinoLastFrame = millis();
+}
+
+void drawDinoScene() {
+  display.clearDisplay();
+  display.drawLine(0, dinoGroundY, 127, dinoGroundY, SSD1306_WHITE);
+
+  for (uint8_t obstacleIndex = 0; obstacleIndex < dinoObstacleSlots; obstacleIndex++) {
+    const DinoObstacle &obstacle = dinoObstacles[obstacleIndex];
+    if (obstacle.hasFlyingDino) {
+      const unsigned char *pteroBitmap = (millis() / 120) % 2 == 0 ? pteroUpBitmap : pteroDownBitmap;
+      display.drawBitmap(obstacle.x, obstacle.flyingDinoY, pteroBitmap,
+                         dinoFlyerWidth, dinoFlyerHeight, SSD1306_WHITE);
+      continue;
+    }
+
+    for (uint8_t i = 0; i < obstacle.cactusCount; i++) {
+      int cactusX = obstacle.x + obstacle.cacti[i].offset;
+      int cactusTop = dinoGroundY - obstacle.cacti[i].height;
+      int trunkWidth = obstacle.cacti[i].width / 3;
+      int trunkX = cactusX + (obstacle.cacti[i].width - trunkWidth) / 2;
+      display.fillRect(trunkX, cactusTop, trunkWidth, obstacle.cacti[i].height, SSD1306_WHITE);
+      int branchY = cactusTop + obstacle.cacti[i].height / 2;
+      display.fillRect(cactusX, branchY, trunkX - cactusX + trunkWidth, 2, SSD1306_WHITE);
+      display.fillRect(cactusX, branchY - 3, 2, 5, SSD1306_WHITE);
+      int rightBranchX = trunkX + trunkWidth - 1;
+      display.fillRect(rightBranchX, cactusTop + obstacle.cacti[i].height / 3,
+                       cactusX + obstacle.cacti[i].width - rightBranchX, 2, SSD1306_WHITE);
+      display.fillRect(cactusX + obstacle.cacti[i].width - 2,
+                       cactusTop + obstacle.cacti[i].height / 3 - 3, 2, 5, SSD1306_WHITE);
+    }
+  }
+
+  if (dinoDucking) {
+    int duckY = dinoGroundY - dinoDuckHeight;
+    display.fillTriangle(dinoX + 5, duckY + 5, dinoX, duckY + 3,
+                         dinoX + 2, duckY + 8, SSD1306_WHITE);
+    display.fillRoundRect(dinoX + 3, duckY + 3, 11, 6, 2, SSD1306_WHITE);
+    display.fillRoundRect(dinoX + 9, duckY, 6, 6, 2, SSD1306_WHITE);
+    display.fillRect(dinoX + 13, duckY + 2, 3, 3, SSD1306_WHITE);
+    display.drawPixel(dinoX + 13, duckY + 1, SSD1306_BLACK);
+  } else {
+    display.drawBitmap(dinoX, (int)dinoY, dinoBitmap, dinoWidth, dinoHeight, SSD1306_WHITE);
+  }
+
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(2, 56);
+  display.print("Score:");
+  display.print(dinoScore);
+  display.setCursor(72, 56);
+  display.print("Hi:");
+  display.print(dinoHighScore);
+  display.display();
+}
+
+void drawDinoGameOver() {
+  display.clearDisplay();
+  display.setTextSize(2);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(8, 8);
+  display.print("GAME OVER");
+  display.setTextSize(1);
+  display.setCursor(10, 32);
+  display.print("Score:");
+  display.print(dinoScore);
+  display.setCursor(10, 40);
+  display.print("Hi:");
+  display.print(dinoHighScore);
+  display.setCursor(10, 52);
+  display.print("RS=Retry LS=Menu");
+  display.display();
+}
+
+bool dinoCollides() {
+  float playerTop = dinoDucking ? dinoGroundY - dinoDuckHeight : dinoY;
+  float playerBottom = dinoDucking ? dinoGroundY : dinoY + dinoHeight;
+  int playerRight = dinoX + dinoWidth;
+
+  for (uint8_t obstacleIndex = 0; obstacleIndex < dinoObstacleSlots; obstacleIndex++) {
+    const DinoObstacle &obstacle = dinoObstacles[obstacleIndex];
+    if (obstacle.hasFlyingDino) {
+      bool overlapsHorizontally =
+        playerRight > obstacle.x && dinoX < obstacle.x + dinoFlyerWidth;
+      bool overlapsVertically =
+        playerBottom > obstacle.flyingDinoY &&
+        playerTop < obstacle.flyingDinoY + dinoFlyerHeight;
+      if (overlapsHorizontally && overlapsVertically) {
+        return true;
+      }
+      continue;
+    }
+
+    for (uint8_t i = 0; i < obstacle.cactusCount; i++) {
+      int cactusX = obstacle.x + obstacle.cacti[i].offset;
+      int cactusTop = dinoGroundY - obstacle.cacti[i].height;
+      bool overlapsHorizontally =
+        playerRight > cactusX && dinoX < cactusX + obstacle.cacti[i].width;
+      if (overlapsHorizontally && playerBottom > cactusTop) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void DinoGame() {
+  if (!dinoStarted) {
+    startDinoGame();
+  }
+
+  if (dinoGameOver) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    drawDinoGameOver();
+    if (!readButton(rs)) {
+      startDinoGame();
+      delay(200);
+    }
+    if (!readButton(ls)) {
+      mode = 0;
+      viewingMode = 0;
+      dinoStarted = false;
+      waitForMenuRelease = true;
+      delay(200);
+    }
+    return;
+  }
+
+  static unsigned long exitHoldStart = 0;
+  if (readButton(rs) == LOW && readButton(ls) == LOW) {
+    if (exitHoldStart == 0) {
+      exitHoldStart = millis();
+    }
+    if (millis() - exitHoldStart > 300) {
+      if (highScoresDirty) {
+        saveSettingsToNVS();
+      }
+      mode = 0;
+      viewingMode = 0;
+      dinoStarted = false;
+      waitForMenuRelease = true;
+      exitHoldStart = 0;
+      return;
+    }
+  } else {
+    exitHoldStart = 0;
+  }
+
+  unsigned long now = millis();
+  if (now - dinoLastFrame > 50) {
+    dinoLastFrame = now;
+    bool jumpPressed = readButton(ru) == LOW;
+    bool onGround = dinoY == dinoGroundY - dinoHeight;
+    dinoDucking = readButton(rd) == LOW && onGround;
+    if (jumpPressed && !dinoJumpWasPressed && onGround && !dinoDucking) {
+      dinoJumpScale = dinoObstacleSpeed() / 4.0f;
+      dinoVy = -7.3f * dinoJumpScale;
+    }
+    dinoJumpWasPressed = jumpPressed;
+
+    float gravityScale = dinoJumpScale * dinoJumpScale;
+    dinoVy += dinoVy < 0 ? 0.65f * gravityScale : 0.75f * gravityScale;
+    dinoY += dinoVy;
+    if (dinoY >= dinoGroundY - dinoHeight) {
+      dinoY = dinoGroundY - dinoHeight;
+      dinoVy = 0;
+      dinoJumpScale = 1.0f;
+    }
+
+    int obstacleSpeed = dinoObstacleSpeed();
+    dinoScore += obstacleSpeed;
+    if (dinoScore > dinoHighScore) {
+      dinoHighScore = dinoScore;
+      highScoresDirty = true;
+    }
+    for (uint8_t i = 0; i < dinoObstacleSlots; i++) {
+      DinoObstacle &obstacle = dinoObstacles[i];
+      obstacle.x -= obstacleSpeed;
+      if (obstacle.x + dinoObstacleWidth(i) < 0) {
+        dinoWavesPassed++;
+        int farthestRight = 128;
+        for (uint8_t j = 0; j < dinoObstacleSlots; j++) {
+          if (j != i) {
+            int rightEdge = dinoObstacles[j].x + dinoObstacleWidth(j);
+            if (rightEdge > farthestRight) {
+              farthestRight = rightEdge;
+            }
+          }
+        }
+        int nextX = farthestRight + dinoObstacleSpeed() * random(12, 29);
+        spawnDinoObstacle(i, nextX);
+      }
+    }
+    if (dinoCollides()) {
+      dinoGameOver = true;
+    }
+  }
+  drawDinoScene();
+}
+
+//2048--------------------------------
+const uint8_t board2048Size = 4;
+const int board2048X = 5;
+const int board2048Y = 10;
+const int board2048CellWidth = 28;
+const int board2048CellHeight = 12;
+const int board2048Gap = 2;
+uint32_t board2048[board2048Size][board2048Size];
+uint32_t score2048 = 0;
+bool game2048Started = false;
+bool game2048Over = false;
+bool game2048UpWasPressed = false;
+bool game2048DownWasPressed = false;
+bool game2048LeftWasPressed = false;
+bool game2048RightWasPressed = false;
+bool game2048MenuOpen = false;
+bool game2048MenuWaitRelease = false;
+bool game2048ChordWasPressed = false;
+bool game2048MenuUpWasPressed = false;
+bool game2048MenuDownWasPressed = false;
+bool game2048MenuLeftWasPressed = false;
+bool game2048MenuRightWasPressed = false;
+bool game2048MenuSelectWasPressed = false;
+bool game2048MenuBackWasPressed = false;
+bool game2048StorageError = false;
+uint8_t game2048MovesSinceAutoSave = 0;
+uint32_t game2048LastAutoSaveScore = 0;
+uint8_t game2048ActiveSaveSlot = no2048SaveSlot;
+uint8_t game2048MenuPage = 0;
+uint8_t game2048MenuSelection = 0;
+uint8_t game2048MenuFirstVisible = 0;
+uint8_t game2048SavedSlotNumber = 0;
+unsigned long game2048SaveNoticeStarted = 0;
+bool game2048NeedsTile8 = false;
+
+void spawn2048Tile() {
+  uint8_t emptyRows[board2048Size * board2048Size];
+  uint8_t emptyColumns[board2048Size * board2048Size];
+  uint8_t emptyCount = 0;
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      if (board2048[row][column] == 0) {
+        emptyRows[emptyCount] = row;
+        emptyColumns[emptyCount] = column;
+        emptyCount++;
+      }
+    }
+  }
+  if (emptyCount == 0) {
+    return;
+  }
+
+  uint8_t index = random(0, emptyCount);
+  board2048[emptyRows[index]][emptyColumns[index]] = random(0, 10) == 0 ? 4 : 2;
+}
+
+uint32_t highestTile2048() {
+  uint32_t highestTile = 0;
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      if (board2048[row][column] > highestTile) {
+        highestTile = board2048[row][column];
+      }
+    }
+  }
+  return highestTile;
+}
+
+void update2048Score() {
+  score2048 = highestTile2048();
+  if (score2048 > game2048BestScore) {
+    game2048BestScore = score2048;
+    highScoresDirty = true;
+    saveSettingsToNVS();
+  }
+}
+
+void start2048Game() {
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      board2048[row][column] = 0;
+    }
+  }
+  score2048 = 0;
+  game2048Over = false;
+  game2048Started = true;
+  game2048ActiveSaveSlot = no2048SaveSlot;
+  spawn2048Tile();
+  spawn2048Tile();
+  update2048Score();
+  game2048MovesSinceAutoSave = 0;
+  game2048LastAutoSaveScore = score2048;
+  game2048UpWasPressed = readButton(ru) == LOW;
+  game2048DownWasPressed = readButton(rd) == LOW;
+  game2048LeftWasPressed = readButton(rl) == LOW;
+  game2048RightWasPressed = readButton(rr) == LOW;
+}
+
+bool collapse2048Line(const uint32_t input[4], uint32_t output[4]) {
+  uint32_t compact[4];
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < board2048Size; i++) {
+    if (input[i] != 0) {
+      compact[count++] = input[i];
+    }
+  }
+
+  uint8_t outputIndex = 0;
+  for (uint8_t i = 0; i < count; i++) {
+    uint32_t value = compact[i];
+    if (i + 1 < count && compact[i] == compact[i + 1]) {
+      value *= 2;
+      i++;
+    }
+    output[outputIndex++] = value;
+  }
+  while (outputIndex < board2048Size) {
+    output[outputIndex++] = 0;
+  }
+
+  for (uint8_t i = 0; i < board2048Size; i++) {
+    if (input[i] != output[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool board2048HasMoves() {
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      if (board2048[row][column] == 0) {
+        return true;
+      }
+      if (row + 1 < board2048Size &&
+          board2048[row][column] == board2048[row + 1][column]) {
+        return true;
+      }
+      if (column + 1 < board2048Size &&
+          board2048[row][column] == board2048[row][column + 1]) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool move2048(uint8_t direction) {
+  bool moved = false;
+  for (uint8_t line = 0; line < board2048Size; line++) {
+    uint32_t input[4];
+    uint32_t output[4];
+    for (uint8_t position = 0; position < board2048Size; position++) {
+      uint8_t row;
+      uint8_t column;
+      if (direction == 0) {
+        row = position;
+        column = line;
+      } else if (direction == 1) {
+        row = board2048Size - 1 - position;
+        column = line;
+      } else if (direction == 2) {
+        row = line;
+        column = position;
+      } else {
+        row = line;
+        column = board2048Size - 1 - position;
+      }
+      input[position] = board2048[row][column];
+    }
+
+    if (collapse2048Line(input, output)) {
+      moved = true;
+    }
+    for (uint8_t position = 0; position < board2048Size; position++) {
+      uint8_t row;
+      uint8_t column;
+      if (direction == 0) {
+        row = position;
+        column = line;
+      } else if (direction == 1) {
+        row = board2048Size - 1 - position;
+        column = line;
+      } else if (direction == 2) {
+        row = line;
+        column = position;
+      } else {
+        row = line;
+        column = board2048Size - 1 - position;
+      }
+      board2048[row][column] = output[position];
+    }
+  }
+
+  if (!moved) {
+    return false;
+  }
+  spawn2048Tile();
+  update2048Score();
+  game2048Over = !board2048HasMoves();
+  return true;
+}
+
+void draw2048Board() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(2, 0);
+  display.print("S:");
+  display.print(score2048);
+  display.setCursor(68, 0);
+  display.print("B:");
+  display.print(game2048BestScore);
+
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      int x = board2048X + column * (board2048CellWidth + board2048Gap);
+      int y = board2048Y + row * (board2048CellHeight + board2048Gap);
+      uint32_t value = board2048[row][column];
+      if (value == 0) {
+        display.drawRoundRect(x, y, board2048CellWidth, board2048CellHeight, 2, SSD1306_WHITE);
+        continue;
+      }
+
+      display.fillRoundRect(x, y, board2048CellWidth, board2048CellHeight, 2, SSD1306_WHITE);
+      display.setTextColor(SSD1306_BLACK);
+      int textWidth = value < 10 ? 6 : value < 100 ? 12 : value < 1000 ? 18 : 24;
+      if (value < 10000) {
+        display.setCursor(x + (board2048CellWidth - textWidth) / 2, y + 2);
+        display.print(value);
+      } else {
+        display.setCursor(x + 5, y + 2);
+        display.print(value / 1000);
+        display.print("k");
+      }
+      display.setTextColor(SSD1306_WHITE);
+    }
+  }
+  display.display();
+}
+
+void draw2048GameOver() {
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(2);
+  display.setCursor(20, 8);
+  display.print("NO MOVES");
+  display.setTextSize(1);
+  display.setCursor(10, 32);
+  display.print("Score:");
+  display.print(score2048);
+  display.setCursor(10, 40);
+  display.print("Best:");
+  display.print(game2048BestScore);
+  display.setCursor(10, 52);
+  display.print("RS=Retry RS+LS=Menu");
+  display.display();
+}
+
+bool save2048Game(bool overwriteOldest) {
+  if (score2048 < 8) {
+    return false;
+  }
+
+  Saved2048Game currentSave = {};
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      currentSave.tiles[row * board2048Size + column] = board2048[row][column];
+    }
+  }
+  currentSave.highestTile = score2048;
+  currentSave.gameOver = game2048Over ? 1 : 0;
+
+  if (!preferences.begin("game_cfg", false)) {
+    return false;
+  }
+
+  bool success = true;
+  uint8_t targetSlot = game2048ActiveSaveSlot;
+  bool updatingExisting = targetSlot < saved2048Count;
+  if (updatingExisting) {
+    success = preferences.getBytesLength(save2048Keys[targetSlot]) == sizeof(Saved2048Game) &&
+      preferences.putBytes(save2048Keys[targetSlot], &currentSave,
+                           sizeof(currentSave)) == sizeof(currentSave);
+    if (success) {
+      success = preferences.putBytes(last2048GameKey, &currentSave,
+                                     sizeof(currentSave)) == sizeof(currentSave);
+    }
+    if (success) {
+      success = preferences.putUChar(last2048SlotKey, targetSlot) == 1;
+    }
+  } else if (saved2048Count < max2048Saves) {
+    targetSlot = saved2048Count;
+    success = preferences.putBytes(save2048Keys[targetSlot],
+                                   &currentSave, sizeof(currentSave)) == sizeof(currentSave);
+    if (success) {
+      success = preferences.putBytes(last2048GameKey, &currentSave,
+                                     sizeof(currentSave)) == sizeof(currentSave);
+    }
+    if (success) {
+      success = preferences.putUChar(last2048SlotKey, targetSlot) == 1;
+    }
+    if (success) {
+      success = preferences.putUChar("2048Slots", saved2048Count + 1) == 1;
+    }
+    if (success) {
+      saved2048Count++;
+    }
+  } else if (overwriteOldest) {
+    Saved2048Game existing[max2048Saves];
+    for (uint8_t i = 0; i < max2048Saves; i++) {
+      if (preferences.getBytesLength(save2048Keys[i]) != sizeof(Saved2048Game) ||
+          preferences.getBytes(save2048Keys[i], &existing[i], sizeof(Saved2048Game)) != sizeof(Saved2048Game)) {
+        success = false;
+        break;
+      }
+    }
+    if (success) {
+      for (uint8_t i = 0; i + 1 < max2048Saves; i++) {
+        if (preferences.putBytes(save2048Keys[i], &existing[i + 1],
+                                 sizeof(Saved2048Game)) != sizeof(Saved2048Game)) {
+          success = false;
+          break;
+        }
+      }
+    }
+    if (success) {
+      success = preferences.putBytes(save2048Keys[max2048Saves - 1],
+                                     &currentSave, sizeof(currentSave)) == sizeof(currentSave);
+    }
+    if (success) {
+      success = preferences.putBytes(last2048GameKey, &currentSave,
+                                     sizeof(currentSave)) == sizeof(currentSave);
+    }
+    if (success) {
+      targetSlot = max2048Saves - 1;
+      success = preferences.putUChar(last2048SlotKey, targetSlot) == 1;
+    }
+  } else {
+    success = false;
+  }
+
+  preferences.end();
+  if (success) {
+    game2048ActiveSaveSlot = targetSlot;
+  }
+  return success;
+}
+
+bool save2048AutoCheckpoint() {
+  if (score2048 < 8) {
+    return false;
+  }
+
+  Saved2048Game currentSave = {};
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      currentSave.tiles[row * board2048Size + column] = board2048[row][column];
+    }
+  }
+  currentSave.highestTile = score2048;
+  currentSave.gameOver = game2048Over ? 1 : 0;
+
+  if (!preferences.begin("game_cfg", false)) {
+    game2048StorageError = true;
+    return false;
+  }
+  bool success = preferences.putBytes(last2048GameKey, &currentSave,
+                                       sizeof(currentSave)) == sizeof(currentSave);
+  if (success) {
+    success = preferences.putUChar(last2048SlotKey, game2048ActiveSaveSlot) == 1;
+  }
+  preferences.end();
+  if (success) {
+    game2048MovesSinceAutoSave = 0;
+    game2048LastAutoSaveScore = score2048;
+    game2048StorageError = false;
+  } else {
+    game2048StorageError = true;
+  }
+  return success;
+}
+
+void record2048Move() {
+  if (game2048MovesSinceAutoSave < 20) {
+    game2048MovesSinceAutoSave++;
+  }
+  if (score2048 >= 8 &&
+      (game2048MovesSinceAutoSave >= 20 || score2048 > game2048LastAutoSaveScore)) {
+    save2048AutoCheckpoint();
+  }
+}
+
+int loadLast2048Game() {
+  if (!preferences.begin("game_cfg", true)) {
+    return -1;
+  }
+  if (!preferences.isKey(last2048GameKey)) {
+    preferences.end();
+    return 0;
+  }
+
+  Saved2048Game savedGame;
+  uint8_t savedSlot = preferences.getUChar(last2048SlotKey, no2048SaveSlot);
+  bool success = preferences.getBytesLength(last2048GameKey) == sizeof(Saved2048Game) &&
+    preferences.getBytes(last2048GameKey, &savedGame, sizeof(Saved2048Game)) == sizeof(Saved2048Game) &&
+    savedGame.gameOver <= 1;
+  preferences.end();
+  if (!success) {
+    return -1;
+  }
+
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      board2048[row][column] = savedGame.tiles[row * board2048Size + column];
+    }
+  }
+  game2048Over = savedGame.gameOver != 0;
+  game2048Started = true;
+  game2048ActiveSaveSlot = savedSlot < saved2048Count
+    ? savedSlot
+    : no2048SaveSlot;
+  update2048Score();
+  game2048MovesSinceAutoSave = 0;
+  game2048LastAutoSaveScore = score2048;
+  game2048UpWasPressed = readButton(ru) == LOW;
+  game2048DownWasPressed = readButton(rd) == LOW;
+  game2048LeftWasPressed = readButton(rl) == LOW;
+  game2048RightWasPressed = readButton(rr) == LOW;
+  return 1;
+}
+
+bool clearLast2048Game() {
+  if (!preferences.begin("game_cfg", false)) {
+    return false;
+  }
+  bool success = !preferences.isKey(last2048GameKey) ||
+    preferences.remove(last2048GameKey);
+  if (success && preferences.isKey(last2048SlotKey)) {
+    success = preferences.remove(last2048SlotKey);
+  }
+  preferences.end();
+  if (success) {
+    game2048ActiveSaveSlot = no2048SaveSlot;
+  }
+  return success;
+}
+
+bool deleteCurrent2048Game() {
+  if (!preferences.begin("game_cfg", false)) {
+    return false;
+  }
+
+  bool success = true;
+  uint8_t slot = game2048ActiveSaveSlot;
+  if (slot < saved2048Count) {
+    for (uint8_t current = slot; current + 1 < saved2048Count; current++) {
+      Saved2048Game nextSave;
+      if (preferences.getBytesLength(save2048Keys[current + 1]) != sizeof(Saved2048Game) ||
+          preferences.getBytes(save2048Keys[current + 1], &nextSave,
+                               sizeof(Saved2048Game)) != sizeof(Saved2048Game) ||
+          preferences.putBytes(save2048Keys[current], &nextSave,
+                               sizeof(Saved2048Game)) != sizeof(Saved2048Game)) {
+        success = false;
+        break;
+      }
+    }
+
+    if (success) {
+      const char *lastSlotKey = save2048Keys[saved2048Count - 1];
+      success = !preferences.isKey(lastSlotKey) || preferences.remove(lastSlotKey);
+    }
+    if (success) {
+      success = preferences.putUChar("2048Slots", saved2048Count - 1) == 1;
+    }
+  }
+
+  if (success && preferences.isKey(last2048GameKey)) {
+    success = preferences.remove(last2048GameKey);
+  }
+  if (success && preferences.isKey(last2048SlotKey)) {
+    success = preferences.remove(last2048SlotKey);
+  }
+  preferences.end();
+
+  if (success) {
+    if (slot < saved2048Count) {
+      saved2048Count--;
+    }
+    game2048ActiveSaveSlot = no2048SaveSlot;
+    game2048Started = false;
+  }
+  return success;
+}
+
+bool load2048Game(uint8_t slot) {
+  if (slot >= saved2048Count || !preferences.begin("game_cfg", true)) {
+    return false;
+  }
+
+  Saved2048Game savedGame;
+  bool success = preferences.getBytesLength(save2048Keys[slot]) == sizeof(Saved2048Game) &&
+    preferences.getBytes(save2048Keys[slot], &savedGame, sizeof(Saved2048Game)) == sizeof(Saved2048Game);
+  preferences.end();
+  if (!success) {
+    return false;
+  }
+
+  for (uint8_t row = 0; row < board2048Size; row++) {
+    for (uint8_t column = 0; column < board2048Size; column++) {
+      board2048[row][column] = savedGame.tiles[row * board2048Size + column];
+    }
+  }
+  game2048Over = savedGame.gameOver != 0;
+  game2048Started = true;
+  game2048ActiveSaveSlot = slot;
+  update2048Score();
+  game2048MovesSinceAutoSave = 0;
+  game2048LastAutoSaveScore = score2048;
+  game2048UpWasPressed = readButton(ru) == LOW;
+  game2048DownWasPressed = readButton(rd) == LOW;
+  game2048LeftWasPressed = readButton(rl) == LOW;
+  game2048RightWasPressed = readButton(rr) == LOW;
+  game2048MenuOpen = false;
+  return true;
+}
+
+bool refresh2048SaveCount() {
+  if (!preferences.begin("game_cfg", true)) {
+    return false;
+  }
+
+  uint8_t count = 0;
+  while (count < max2048Saves &&
+         preferences.getBytesLength(save2048Keys[count]) == sizeof(Saved2048Game)) {
+    count++;
+  }
+  preferences.end();
+  saved2048Count = count;
+  return true;
+}
+
+bool cleanup2048Saves() {
+  Saved2048Game validSaves[max2048Saves];
+  uint8_t validCount = 0;
+  bool removeLastGame = false;
+  bool removeLastSlot = false;
+  bool updateLastSlot = false;
+  bool hasLastGame = false;
+  bool hasLastSlot = false;
+  uint8_t storedLastSlot = no2048SaveSlot;
+  uint8_t compactedLastSlot = no2048SaveSlot;
+  bool changed = false;
+
+  if (!preferences.begin("game_cfg", true)) {
+    return false;
+  }
+
+  bool success = true;
+  hasLastGame = preferences.isKey(last2048GameKey);
+  hasLastSlot = preferences.isKey(last2048SlotKey);
+  storedLastSlot = preferences.getUChar(last2048SlotKey, no2048SaveSlot);
+  for (uint8_t slot = 0; slot < max2048Saves; slot++) {
+    if (!preferences.isKey(save2048Keys[slot])) {
+      if (slot < saved2048Count) {
+        changed = true;
+      }
+      continue;
+    }
+
+    Saved2048Game savedGame;
+    if (preferences.getBytesLength(save2048Keys[slot]) != sizeof(Saved2048Game)) {
+      changed = true;
+      continue;
+    }
+    if (preferences.getBytes(save2048Keys[slot], &savedGame,
+                             sizeof(Saved2048Game)) != sizeof(Saved2048Game)) {
+      success = false;
+      break;
+    }
+
+    uint32_t highestTile = 0;
+    for (uint8_t i = 0; i < 16; i++) {
+      if (savedGame.tiles[i] > highestTile) {
+        highestTile = savedGame.tiles[i];
+      }
+    }
+    if (highestTile < 8 || savedGame.gameOver > 1) {
+      changed = true;
+      continue;
+    }
+
+    if (slot != validCount) {
+      changed = true;
+    }
+    if (slot == storedLastSlot) {
+      compactedLastSlot = validCount;
+    }
+    validSaves[validCount++] = savedGame;
+  }
+
+  if (success && hasLastGame) {
+    Saved2048Game lastGame;
+    if (preferences.getBytesLength(last2048GameKey) != sizeof(Saved2048Game)) {
+      removeLastGame = true;
+      removeLastSlot = true;
+      changed = true;
+    } else if (preferences.getBytes(last2048GameKey, &lastGame,
+                                    sizeof(Saved2048Game)) != sizeof(Saved2048Game)) {
+      success = false;
+    } else {
+      uint32_t highestTile = 0;
+      for (uint8_t i = 0; i < 16; i++) {
+        if (lastGame.tiles[i] > highestTile) {
+          highestTile = lastGame.tiles[i];
+        }
+      }
+      if (highestTile < 8 || lastGame.gameOver > 1) {
+        removeLastGame = true;
+        removeLastSlot = true;
+        changed = true;
+      }
+    }
+  } else if (success && hasLastSlot) {
+    removeLastSlot = true;
+    changed = true;
+  }
+
+  if (success && hasLastGame && !removeLastGame && hasLastSlot &&
+      storedLastSlot != compactedLastSlot) {
+    updateLastSlot = true;
+    changed = true;
+  }
+
+  if (saved2048Count != validCount) {
+    changed = true;
+  }
+  preferences.end();
+  if (!success) {
+    return false;
+  }
+
+  if (changed) {
+    if (!preferences.begin("game_cfg", false)) {
+      return false;
+    }
+    for (uint8_t slot = 0; slot < max2048Saves && success; slot++) {
+      if (slot < validCount) {
+        success = preferences.putBytes(save2048Keys[slot], &validSaves[slot],
+                                       sizeof(Saved2048Game)) == sizeof(Saved2048Game);
+      } else if (preferences.isKey(save2048Keys[slot])) {
+        success = preferences.remove(save2048Keys[slot]);
+      }
+    }
+    if (success && removeLastGame && preferences.isKey(last2048GameKey)) {
+      success = preferences.remove(last2048GameKey);
+    }
+    if (success && removeLastSlot && preferences.isKey(last2048SlotKey)) {
+      success = preferences.remove(last2048SlotKey);
+    }
+    if (success && updateLastSlot) {
+      success = preferences.putUChar(last2048SlotKey, compactedLastSlot) == 1;
+    }
+    if (success) {
+      success = preferences.putUChar("2048Slots", validCount) == 1;
+    }
+    preferences.end();
+  }
+
+  if (success) {
+    saved2048Count = validCount;
+  }
+  return success;
+}
+
+void open2048Menu() {
+  if (highScoresDirty) {
+    saveSettingsToNVS();
+  }
+  game2048MenuOpen = true;
+  game2048MenuPage = 0;
+  game2048MenuSelection = 0;
+  game2048MenuWaitRelease = true;
+  game2048StorageError = !refresh2048SaveCount() || game2048StorageError;
+}
+
+void exit2048ToMenu() {
+  if (highScoresDirty) {
+    saveSettingsToNVS();
+  }
+  mode = 0;
+  viewingMode = 0;
+  game2048Started = false;
+  game2048MenuOpen = false;
+  waitForMenuRelease = true;
+}
+
+void save2048AndExit(bool overwriteOldest) {
+  game2048NeedsTile8 = false;
+  if (score2048 < 8) {
+    game2048NeedsTile8 = true;
+    return;
+  }
+  if (!refresh2048SaveCount()) {
+    game2048StorageError = true;
+    return;
+  }
+  if (game2048ActiveSaveSlot >= saved2048Count) {
+    game2048ActiveSaveSlot = no2048SaveSlot;
+  }
+
+  uint8_t slotNumber = game2048ActiveSaveSlot < saved2048Count
+    ? game2048ActiveSaveSlot + 1
+    : saved2048Count < max2048Saves ? saved2048Count + 1 : max2048Saves;
+  if (!save2048Game(overwriteOldest)) {
+    game2048StorageError = true;
+    return;
+  }
+
+  game2048MovesSinceAutoSave = 0;
+  game2048LastAutoSaveScore = score2048;
+  game2048SavedSlotNumber = slotNumber;
+  game2048SaveNoticeStarted = 0;
+  game2048MenuPage = 3;
+  game2048MenuWaitRelease = true;
+  game2048StorageError = false;
+}
+
+void draw2048Menu() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  if (game2048MenuPage == 0) {
+    display.setCursor(2, 1);
+    display.print("2048 MENU");
+    const char *options[] = {
+      "Save and Exit", "Don't Save and Exit", "Open Game", "New Game",
+      "Delete Current Game"
+    };
+    for (uint8_t i = 0; i < 5; i++) {
+      display.setCursor(4, 8 + i * 9);
+      display.print(i == game2048MenuSelection ? ">" : " ");
+      display.print(options[i]);
+    }
+    display.setCursor(2, 56);
+    if (game2048NeedsTile8) {
+      display.print("REACH TILE 8 TO SAVE");
+    } else {
+      display.print(game2048StorageError ? "SAVE ERROR" : "RS=Select LS=Resume");
+    }
+  } else if (game2048MenuPage == 1) {
+    display.setCursor(2, 1);
+    display.print("OPEN GAME");
+    display.setCursor(94, 1);
+    display.print(saved2048Count == 0 ? 0 : game2048MenuSelection + 1);
+    display.print("/");
+    display.print(saved2048Count);
+    if (saved2048Count == 0) {
+      display.setCursor(12, 27);
+      display.print("NO SAVED GAMES");
+    } else {
+      uint8_t firstSlot = game2048MenuFirstVisible;
+      for (uint8_t row = 0; row < 4; row++) {
+        uint8_t slot = firstSlot + row;
+        if (slot >= saved2048Count) {
+          break;
+        }
+        display.setCursor(8, 12 + row * 10);
+        display.print(slot == game2048MenuSelection ? ">" : " ");
+        display.print("#");
+        display.print(slot + 1);
+      }
+    }
+    display.setCursor(2, 54);
+    display.print(game2048StorageError ? "LOAD ERROR" : "RS=Open LS=Back");
+  } else if (game2048MenuPage == 2) {
+    display.setCursor(2, 5);
+    display.print("ALL 8 SAVES FULL");
+    display.setCursor(2, 23);
+    display.print("Overwrite oldest #1?");
+    display.setCursor(2, 48);
+    display.print(game2048StorageError ? "SAVE ERROR" : "RS=Overwrite LS=Cancel");
+  } else if (game2048MenuPage == 3) {
+    display.setCursor(4, 19);
+    display.print("SAVED TO SLOT #");
+    display.print(game2048SavedSlotNumber);
+    display.setCursor(19, 40);
+    display.print("EXITING...");
+  } else {
+    display.setCursor(4, 8);
+    display.print("DELETE CURRENT GAME?");
+    display.setCursor(4, 23);
+    if (game2048ActiveSaveSlot < saved2048Count) {
+      display.print("SAVED GAME #");
+      display.print(game2048ActiveSaveSlot + 1);
+    } else {
+      display.print("UNSAVED GAME");
+    }
+    display.setCursor(2, 48);
+    display.print(game2048StorageError ? "DELETE ERROR" : "RS=Delete LS=Cancel");
+  }
+  display.display();
+}
+
+void handle2048Menu() {
+  bool upPressed = readButton(ru) == LOW;
+  bool downPressed = readButton(rd) == LOW;
+  bool leftPressed = readButton(rl) == LOW;
+  bool rightPressed = readButton(rr) == LOW;
+  bool selectPressed = readButton(rs) == LOW;
+  bool backPressed = readButton(ls) == LOW;
+  bool upTapped = upPressed && !game2048MenuUpWasPressed;
+  bool downTapped = downPressed && !game2048MenuDownWasPressed;
+  bool leftTapped = leftPressed && !game2048MenuLeftWasPressed;
+  bool rightTapped = rightPressed && !game2048MenuRightWasPressed;
+  bool selectTapped = selectPressed && !game2048MenuSelectWasPressed;
+  bool backTapped = backPressed && !game2048MenuBackWasPressed;
+
+  game2048MenuUpWasPressed = upPressed;
+  game2048MenuDownWasPressed = downPressed;
+  game2048MenuLeftWasPressed = leftPressed;
+  game2048MenuRightWasPressed = rightPressed;
+  game2048MenuSelectWasPressed = selectPressed;
+  game2048MenuBackWasPressed = backPressed;
+
+  if (game2048MenuWaitRelease) {
+    if (!upPressed && !downPressed && !leftPressed && !rightPressed &&
+        !selectPressed && !backPressed) {
+      game2048MenuWaitRelease = false;
+      if (game2048MenuPage == 3) {
+        game2048SaveNoticeStarted = millis();
+      }
+    }
+    return;
+  }
+
+  if (game2048MenuPage == 0) {
+    if (upTapped || leftTapped) {
+      game2048MenuSelection = (game2048MenuSelection + 4) % 5;
+      game2048NeedsTile8 = false;
+    } else if (downTapped || rightTapped) {
+      game2048MenuSelection = (game2048MenuSelection + 1) % 5;
+      game2048NeedsTile8 = false;
+    }
+    if (backTapped) {
+      game2048MenuOpen = false;
+      game2048NeedsTile8 = false;
+      return;
+    }
+    if (selectTapped) {
+      game2048StorageError = false;
+      if (game2048MenuSelection == 0) {
+        if (score2048 < 8) {
+          game2048NeedsTile8 = true;
+        } else if (saved2048Count == max2048Saves &&
+                   game2048ActiveSaveSlot >= saved2048Count) {
+          game2048MenuPage = 2;
+          game2048MenuWaitRelease = true;
+        } else {
+          save2048AndExit(false);
+        }
+      } else if (game2048MenuSelection == 1) {
+        if (clearLast2048Game()) {
+          exit2048ToMenu();
+        } else {
+          game2048StorageError = true;
+        }
+      } else if (game2048MenuSelection == 2) {
+        game2048StorageError = !refresh2048SaveCount();
+        game2048MenuPage = 1;
+        game2048MenuSelection = 0;
+        game2048MenuFirstVisible = 0;
+        game2048MenuWaitRelease = true;
+      } else if (game2048MenuSelection == 3 && clearLast2048Game()) {
+        start2048Game();
+        game2048MenuOpen = false;
+        game2048NeedsTile8 = false;
+      } else if (game2048MenuSelection == 3) {
+        game2048StorageError = true;
+      } else if (game2048MenuSelection == 4) {
+        game2048MenuPage = 4;
+        game2048StorageError = false;
+        game2048MenuWaitRelease = true;
+      }
+    }
+  } else if (game2048MenuPage == 1) {
+    if (saved2048Count == 0) {
+      if (backTapped) {
+        game2048MenuPage = 0;
+        game2048MenuSelection = 2;
+        game2048MenuWaitRelease = true;
+      }
+    } else {
+      if (upTapped || leftTapped) {
+        game2048MenuSelection = (game2048MenuSelection + saved2048Count - 1) % saved2048Count;
+      } else if (downTapped || rightTapped) {
+        game2048MenuSelection = (game2048MenuSelection + 1) % saved2048Count;
+      }
+      if (game2048MenuSelection < game2048MenuFirstVisible) {
+        game2048MenuFirstVisible = game2048MenuSelection;
+      } else if (game2048MenuSelection >= game2048MenuFirstVisible + 4) {
+        game2048MenuFirstVisible = game2048MenuSelection - 3;
+      }
+      if (backTapped) {
+        game2048MenuPage = 0;
+        game2048MenuSelection = 2;
+        game2048MenuFirstVisible = 0;
+        game2048MenuWaitRelease = true;
+      } else if (selectTapped) {
+        game2048StorageError = !load2048Game(game2048MenuSelection);
+      }
+    }
+  } else if (game2048MenuPage == 2) {
+    if (backTapped) {
+      game2048MenuPage = 0;
+      game2048MenuSelection = 0;
+      game2048StorageError = false;
+      game2048NeedsTile8 = false;
+      game2048MenuWaitRelease = true;
+    } else if (selectTapped) {
+      save2048AndExit(true);
+    }
+  } else if (game2048MenuPage == 3) {
+    if (millis() - game2048SaveNoticeStarted >= 1800) {
+      exit2048ToMenu();
+    }
+  } else if (game2048MenuPage == 4) {
+    if (backTapped) {
+      game2048MenuPage = 0;
+      game2048MenuSelection = 4;
+      game2048StorageError = false;
+      game2048MenuWaitRelease = true;
+    } else if (selectTapped) {
+      game2048StorageError = !deleteCurrent2048Game();
+      if (!game2048StorageError) {
+        exit2048ToMenu();
+      }
+    }
+  }
+}
+
+void Game2048() {
+  if (!game2048Started) {
+    int restoreResult = loadLast2048Game();
+    if (restoreResult == 0) {
+      start2048Game();
+    } else if (restoreResult < 0) {
+      start2048Game();
+      game2048MenuOpen = true;
+      game2048MenuPage = 0;
+      game2048MenuWaitRelease = true;
+      game2048StorageError = true;
+    }
+  }
+
+  bool rsPressed = readButton(rs) == LOW;
+  bool lsPressed = readButton(ls) == LOW;
+  bool exitChordPressed = rsPressed && lsPressed;
+  bool exitChordTapped = exitChordPressed && !game2048ChordWasPressed;
+  game2048ChordWasPressed = exitChordPressed;
+
+  if (exitChordTapped && !game2048MenuOpen) {
+    open2048Menu();
+  }
+
+  if (game2048MenuOpen) {
+    handle2048Menu();
+    if (game2048MenuOpen) {
+      draw2048Menu();
+    } else if (game2048Started) {
+      if (game2048Over) {
+        draw2048GameOver();
+      } else {
+        draw2048Board();
+      }
+    }
+    return;
+  }
+
+  if (game2048Over) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    draw2048GameOver();
+    if (rsPressed && !lsPressed) {
+      if (clearLast2048Game()) {
+        start2048Game();
+      } else {
+        open2048Menu();
+        game2048StorageError = true;
+      }
+      delay(200);
+    }
+    return;
+  }
+
+  bool upPressed = readButton(ru) == LOW;
+  bool downPressed = readButton(rd) == LOW;
+  bool leftPressed = readButton(rl) == LOW;
+  bool rightPressed = readButton(rr) == LOW;
+  bool moved = false;
+  if (upPressed && !game2048UpWasPressed) {
+    moved = move2048(0);
+  } else if (downPressed && !game2048DownWasPressed) {
+    moved = move2048(1);
+  } else if (leftPressed && !game2048LeftWasPressed) {
+    moved = move2048(2);
+  } else if (rightPressed && !game2048RightWasPressed) {
+    moved = move2048(3);
+  }
+  if (moved) {
+    record2048Move();
+  }
+  game2048UpWasPressed = upPressed;
+  game2048DownWasPressed = downPressed;
+  game2048LeftWasPressed = leftPressed;
+  game2048RightWasPressed = rightPressed;
+  draw2048Board();
 }
 //flappy bird--------------------------------
-
 
 void FlappyBird() {
   if (!flappyStarted) {
@@ -351,6 +1702,9 @@ void FlappyBird() {
   }
 
   if (flappyGameOver) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
     drawFlappyGameOver();
     if (!readButton(rs)) {
       startFlappyGame();
@@ -378,23 +1732,24 @@ void FlappyBird() {
       flappyBirdY = 0;
       flappyBirdVy = 0;
     }
-    int pipeSpeed = 2;
-    if (flappyScore > 20) {
-      pipeSpeed += (flappyScore - 20 + 4) / 5;
+    uint32_t pipeSpeed = 2;
+    if (flappyPipesPassed > 20) {
+      pipeSpeed += (flappyPipesPassed - 20 + 4) / 5;
     }
     if (pipeSpeed > 6) {
       pipeSpeed = 6;
     }
+    flappyScore += pipeSpeed;
+    if (flappyScore > flappyHighScore) {
+      flappyHighScore = flappyScore;
+      highScoresDirty = true;
+    }
     for (int i = 0; i < 3; i++) {
-      flappyPipes[i].x -= pipeSpeed;
+      flappyPipes[i].x -= (int)pipeSpeed;
       if (flappyPipes[i].x < -6) {
         flappyPipes[i].x = 128;
         flappyPipes[i].gapY = random(4, 19);
-        flappyScore++;
-        if (flappyScore > flappyHighScore) {
-          flappyHighScore = flappyScore;
-          saveSettingsToNVS();
-        }
+        flappyPipesPassed++;
       }
       if (flappyCollides(flappyPipes[i].x, flappyPipes[i].gapY, flappyPipes[i].gapHeight)) {
         flappyGameOver = true;
@@ -535,7 +1890,7 @@ void Settings() {
 
 const games gameList[] = {
   DinoGame,
-  Tetris,
+  Game2048,
   FlappyBird,
   MouseEmulator,
   Settings
@@ -566,6 +1921,7 @@ void setup() {
   Mouse.begin();
   USB.begin();
   loadSettingsFromNVS();
+  game2048StorageError = !cleanup2048Saves();
   delay(500);
   display.setRotation(orientationFlipped ? 0 : 2);
   randomSeed(analogRead(1));
