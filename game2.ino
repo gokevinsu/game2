@@ -220,10 +220,10 @@ void drawFlappyGameOver() {
 }
 
 
-const String modes[6]{ "menu", "DinoGame", "2048", "FlappyBird", "Mouse", "Settings" };
+const String modes[7]{ "menu", "DinoGame", "2048", "FlappyBird", "Duel", "Mouse", "Settings" };
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[5]{ "DinoGame", "2048", "FlappyBird", "Mouse", "Settings" };
+const String viewingModes[6]{ "DinoGame", "2048", "FlappyBird", "Duel", "Mouse", "Settings" };
 int viewingMode = 0;
 const String SettingsOptions[6]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Back" };
 int settingsOption = 0;
@@ -1759,6 +1759,283 @@ void FlappyBird() {
   drawFlappyGame();
 }
 
+// two-player shooter duel--------------------------------
+struct DuelPlayer {
+  int x;
+  int y;
+  int directionX;
+  int directionY;
+  uint8_t hits;
+  bool alive;
+};
+
+struct DuelShot {
+  int x;
+  int y;
+  int directionX;
+  int directionY;
+  uint8_t owner;
+  uint8_t damage;
+  uint8_t speed;
+  bool active;
+};
+
+const uint8_t duelShotCount = 32;
+const unsigned long duelMaxChargeMs = 1500;
+const uint8_t duelMaxShotDamage = 3;
+const uint8_t duelBaseShotSpeed = 3;
+const uint8_t duelMaxShotSpeed = 6;
+DuelPlayer duelPlayers[2];
+DuelShot duelShots[duelShotCount];
+uint8_t duelNextShot = 0;
+bool duelStarted = false;
+bool duelGameOver = false;
+bool duelSelectWasPressed[2] = { false, false };
+bool duelCharging[2] = { false, false };
+unsigned long duelChargeStarted[2] = { 0, 0 };
+unsigned long duelLastMove = 0;
+unsigned long duelLastShotMove = 0;
+
+void startDuelGame() {
+  duelPlayers[0] = { 16, 32, 1, 0, 0, true };
+  duelPlayers[1] = { 111, 32, -1, 0, 0, true };
+  for (uint8_t i = 0; i < duelShotCount; i++) {
+    duelShots[i].active = false;
+  }
+  duelNextShot = 0;
+  duelGameOver = false;
+  duelStarted = true;
+  duelLastMove = millis();
+  duelLastShotMove = millis();
+  duelSelectWasPressed[0] = readButton(rs) == LOW;
+  duelSelectWasPressed[1] = readButton(ls) == LOW;
+  duelCharging[0] = false;
+  duelCharging[1] = false;
+}
+
+void drawDuelPlayer(uint8_t playerIndex) {
+  const DuelPlayer &player = duelPlayers[playerIndex];
+  int sideX = -player.directionY * 4;
+  int sideY = player.directionX * 4;
+  display.fillTriangle(
+    player.x + player.directionX * 6,
+    player.y + player.directionY * 6,
+    player.x - player.directionX * 4 + sideX,
+    player.y - player.directionY * 4 + sideY,
+    player.x - player.directionX * 4 - sideX,
+    player.y - player.directionY * 4 - sideY,
+    SSD1306_WHITE);
+}
+
+void drawDuelGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(2, 1);
+  display.print("P1:");
+  display.print(duelPlayers[0].hits);
+  display.print("/10");
+  display.setCursor(78, 1);
+  display.print("P2:");
+  display.print(duelPlayers[1].hits);
+  display.print("/10");
+
+  for (uint8_t i = 0; i < 2; i++) {
+    int barX = i == 0 ? 2 : 66;
+    display.drawRect(barX, 10, 60, 4, SSD1306_WHITE);
+    if (duelCharging[i]) {
+      unsigned long chargeTime = millis() - duelChargeStarted[i];
+      int chargeWidth = min(56, (int)(chargeTime * 56 / duelMaxChargeMs));
+      display.fillRect(barX + 2, 12, chargeWidth, 1, SSD1306_WHITE);
+    }
+  }
+
+  for (int y = 12; y < 53; y += 6) {
+    display.drawPixel(64, y, SSD1306_WHITE);
+  }
+  for (uint8_t i = 0; i < duelShotCount; i++) {
+    if (duelShots[i].active) {
+      int radius = 2 + (duelShots[i].damage - 1) / 2;
+      display.fillCircle(duelShots[i].x, duelShots[i].y, radius, SSD1306_WHITE);
+    }
+  }
+  for (uint8_t i = 0; i < 2; i++) {
+    if (duelPlayers[i].alive) {
+      drawDuelPlayer(i);
+    }
+  }
+  display.setCursor(19, 56);
+  display.print("RS / LS = SHOOT");
+  display.display();
+}
+
+void drawDuelGameOver() {
+  display.clearDisplay();
+  display.setTextSize(2);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(16, 8);
+  display.print(duelPlayers[0].alive ? "P1 WINS!" : "P2 WINS!");
+  display.setTextSize(1);
+  display.setCursor(18, 30);
+  display.print("10 hits - you win!");
+  display.setCursor(16, 43);
+  display.print("RS = Retry");
+  display.setCursor(16, 55);
+  display.print("LS = Menu");
+  display.display();
+}
+
+void moveDuelPlayer(uint8_t playerIndex, uint8_t upPin, uint8_t downPin,
+                    uint8_t leftPin, uint8_t rightPin) {
+  DuelPlayer &player = duelPlayers[playerIndex];
+  if (!player.alive) {
+    return;
+  }
+  int directionX = 0;
+  int directionY = 0;
+  if (readButton(upPin) == LOW) {
+    directionY = -1;
+  } else if (readButton(downPin) == LOW) {
+    directionY = 1;
+  } else if (readButton(leftPin) == LOW) {
+    directionX = -1;
+  } else if (readButton(rightPin) == LOW) {
+    directionX = 1;
+  }
+  if (directionX == 0 && directionY == 0) {
+    return;
+  }
+
+  player.directionX = directionX;
+  player.directionY = directionY;
+  player.x += directionX * 2;
+  player.y += directionY * 2;
+  if (player.x < 7) player.x = 7;
+  if (player.x > 120) player.x = 120;
+  if (player.y < 18) player.y = 18;
+  if (player.y > 46) player.y = 46;
+}
+
+void shootDuelShot(uint8_t playerIndex, unsigned long chargeTime) {
+  const DuelPlayer &player = duelPlayers[playerIndex];
+  if (!player.alive) {
+    return;
+  }
+  if (chargeTime > duelMaxChargeMs) {
+    chargeTime = duelMaxChargeMs;
+  }
+  DuelShot &shot = duelShots[duelNextShot];
+  duelNextShot = (duelNextShot + 1) % duelShotCount;
+  shot.x = player.x + player.directionX * 8;
+  shot.y = player.y + player.directionY * 8;
+  shot.directionX = player.directionX;
+  shot.directionY = player.directionY;
+  shot.owner = playerIndex;
+  shot.damage = 1 + chargeTime * (duelMaxShotDamage - 1) / duelMaxChargeMs;
+  shot.speed = duelBaseShotSpeed +
+    chargeTime * (duelMaxShotSpeed - duelBaseShotSpeed) / duelMaxChargeMs;
+  shot.active = true;
+}
+
+void updateDuelShots() {
+  for (uint8_t i = 0; i < duelShotCount; i++) {
+    DuelShot &shot = duelShots[i];
+    if (!shot.active) {
+      continue;
+    }
+    shot.x += shot.directionX * shot.speed;
+    shot.y += shot.directionY * shot.speed;
+    if (shot.x < 0 || shot.x > 127 || shot.y < 10 || shot.y > 54) {
+      shot.active = false;
+      continue;
+    }
+
+    uint8_t targetIndex = 1 - shot.owner;
+    DuelPlayer &target = duelPlayers[targetIndex];
+    int dx = shot.x - target.x;
+    int dy = shot.y - target.y;
+    int hitRadius = 5 + 2 + (shot.damage - 1) / 2;
+    if (target.alive && dx * dx + dy * dy <= hitRadius * hitRadius) {
+      shot.active = false;
+      target.hits = min((int)target.hits + shot.damage, 10);
+      if (target.hits >= 10) {
+        target.alive = false;
+        duelGameOver = true;
+        break;
+      }
+    }
+  }
+}
+
+void DuelGame() {
+  if (!duelStarted) {
+    startDuelGame();
+    drawDuelGame();
+    return;
+  }
+
+  bool selectPressed[2] = {
+    readButton(ls) == LOW,
+    readButton(rs) == LOW
+  };
+  bool selectWasPressed[2] = {
+    duelSelectWasPressed[0],
+    duelSelectWasPressed[1]
+  };
+  bool selectTapped[2] = {
+    selectPressed[0] && !selectWasPressed[0],
+    selectPressed[1] && !selectWasPressed[1]
+  };
+  duelSelectWasPressed[0] = selectPressed[0];
+  duelSelectWasPressed[1] = selectPressed[1];
+
+  if (duelGameOver) {
+    if (selectTapped[0] && !selectPressed[1]) {
+      startDuelGame();
+    } else if (selectTapped[1] && !selectPressed[0]) {
+      duelStarted = false;
+      mode = 0;
+      viewingMode = 0;
+      waitForMenuRelease = true;
+    }
+    drawDuelGameOver();
+    return;
+  }
+
+  if (!(selectPressed[0] && selectPressed[1])) {
+    for (uint8_t i = 0; i < 2; i++) {
+      if (selectPressed[i] && !selectWasPressed[i]) {
+        duelCharging[i] = true;
+        duelChargeStarted[i] = millis();
+      } else if (!selectPressed[i] && selectWasPressed[i] && duelCharging[i]) {
+        shootDuelShot(i, millis() - duelChargeStarted[i]);
+        duelCharging[i] = false;
+      }
+    }
+  } else {
+    duelCharging[0] = false;
+    duelCharging[1] = false;
+  }
+  duelSelectWasPressed[0] = selectPressed[0];
+  duelSelectWasPressed[1] = selectPressed[1];
+
+  unsigned long now = millis();
+  if (now - duelLastMove >= 45) {
+    duelLastMove = now;
+    moveDuelPlayer(0, lu, ld, ll, lr);
+    moveDuelPlayer(1, ru, rd, rl, rr);
+  }
+  if (now - duelLastShotMove >= 30) {
+    duelLastShotMove = now;
+    updateDuelShots();
+  }
+  if (duelGameOver) {
+    drawDuelGameOver();
+  } else {
+    drawDuelGame();
+  }
+}
+
 //mouse emulator--------------------------------
 int mouseMovementSpeed() {
   static uint8_t speed = 1;
@@ -1855,7 +2132,7 @@ void MouseEmulator() {
 }
 //settings-----------------------------------------
 void Settings() {
-  if (mode == 5 && cnt % 20 == 0) {
+  if (mode == 6 && cnt % 20 == 0) {
     if (waitForSettingsRelease) {
       if (readButton(rs) == HIGH) {
         waitForSettingsRelease = false;
@@ -1892,6 +2169,7 @@ const games gameList[] = {
   DinoGame,
   Game2048,
   FlappyBird,
+  DuelGame,
   MouseEmulator,
   Settings
 };
@@ -1940,7 +2218,7 @@ void loop() {
     } else if (cnt % 15 == 0) {
       if (readButton(rs) == LOW) {
         mode = viewingMode + 1;
-        if (mode == 5) {
+        if (mode == 6) {
           waitForSettingsRelease = true;
         }
       }
