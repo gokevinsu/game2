@@ -23,6 +23,7 @@ uint32_t flappyHighScore = 0;
 uint32_t dinoHighScore = 0;
 uint32_t snakeHighScore = 0;
 uint32_t invadersHighScore = 0;
+uint32_t simonHighScore = 0;
 uint32_t game2048BestScore = 0;
 const uint8_t max2048Saves = 8;
 const uint8_t no2048SaveSlot = 255;
@@ -60,6 +61,7 @@ void loadSettingsFromNVS() {
   }
   snakeHighScore = preferences.getUInt("snakeHigh", 0);
   invadersHighScore = preferences.getUInt("invadersHigh", 0);
+  simonHighScore = preferences.getUInt("simonHigh", 0);
   game2048BestScore = preferences.getUInt("2048BestTile", 0);
   saved2048Count = preferences.getUChar("2048Slots", 0);
   if (saved2048Count > max2048Saves) {
@@ -80,6 +82,7 @@ void saveSettingsToNVS() {
   preferences.putUInt("dinoHigh", dinoHighScore);
   preferences.putUInt("snakeHigh", snakeHighScore);
   preferences.putUInt("invadersHigh", invadersHighScore);
+  preferences.putUInt("simonHigh", simonHighScore);
   preferences.putUInt("2048BestTile", game2048BestScore);
   preferences.end();
   settingsDirty = false;
@@ -241,16 +244,34 @@ void drawFlappyGameOver() {
 }
 
 
-const String modes[10]{ "menu", "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake", "Invaders" };
+enum MainMenuIndex : uint8_t {
+  menuDinoGame,
+  menu2048,
+  menuFlappyBird,
+  menuPong,
+  menuDuel,
+  menuMouse,
+  menuSnake,
+  menuInvaders,
+  menuSimon,
+  menuSettings
+};
+const uint8_t settingsMode = menuSettings + 1;
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[9]{ "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake", "Invaders" };
+const String viewingModes[10]{ "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Simon", "Settings" };
 int viewingMode = 0;
 const String SettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int settingsOption = 0;
 bool waitForSettingsRelease = false;
 const String viewingSettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int viewingSettingsOption = 0;
+
+void returnToMainMenu(uint8_t menuIndex) {
+  mode = 0;
+  viewingMode = menuIndex;
+  waitForMenuRelease = true;
+}
 
 //function pointer array for settings--------------------------------
 typedef void (*settingsFunctions)();
@@ -383,9 +404,8 @@ void back() {
   if (settingsDirty) {
     saveSettingsToNVS();
   }
-  mode = 0;                 // return to main menu
+  returnToMainMenu(menuSettings);
   settingsOption = 0;
-  waitForMenuRelease = true;
 }
 
 const settingsFunctions settingsFunctionList[] = {
@@ -626,10 +646,8 @@ void DinoGame() {
       delay(200);
     }
     if (readButton(singlePlayerBackPin()) == LOW) {
-      mode = 0;
-      viewingMode = 0;
       dinoStarted = false;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuDinoGame);
       delay(200);
     }
     return;
@@ -644,10 +662,8 @@ void DinoGame() {
       if (highScoresDirty) {
         saveSettingsToNVS();
       }
-      mode = 0;
-      viewingMode = 0;
       dinoStarted = false;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuDinoGame);
       exitHoldStart = 0;
       return;
     }
@@ -1397,11 +1413,9 @@ void exit2048ToMenu() {
   if (highScoresDirty) {
     saveSettingsToNVS();
   }
-  mode = 0;
-  viewingMode = 0;
   game2048Started = false;
   game2048MenuOpen = false;
-  waitForMenuRelease = true;
+  returnToMainMenu(menu2048);
 }
 
 void save2048AndExit(bool overwriteOldest) {
@@ -1757,10 +1771,9 @@ void FlappyBird() {
       delay(200);
     }
     if (readButton(singlePlayerBackPin()) == LOW) {
-      mode = 0;
-      viewingMode = 0;
       flappyStarted = false;
       flappyGameOver = false;
+      returnToMainMenu(menuFlappyBird);
       delay(200);
     }
     return;
@@ -1914,9 +1927,7 @@ void SnakeGame() {
       delay(200);
     } else if (readButton(singlePlayerBackPin()) == LOW) {
       snakeStarted = false;
-      mode = 0;
-      viewingMode = 7;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuSnake);
       delay(200);
     }
     drawSnakeGame();
@@ -1928,9 +1939,7 @@ void SnakeGame() {
       saveSettingsToNVS();
     }
     snakeStarted = false;
-    mode = 0;
-    viewingMode = 7;
-    waitForMenuRelease = true;
+    returnToMainMenu(menuSnake);
     delay(200);
     return;
   }
@@ -2126,9 +2135,7 @@ void InvadersGame() {
       delay(200);
     } else if (readButton(singlePlayerBackPin()) == LOW) {
       invadersStarted = false;
-      mode = 0;
-      viewingMode = 8;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuInvaders);
       delay(200);
     }
     drawInvadersGame();
@@ -2140,9 +2147,7 @@ void InvadersGame() {
       saveSettingsToNVS();
     }
     invadersStarted = false;
-    mode = 0;
-    viewingMode = 8;
-    waitForMenuRelease = true;
+    returnToMainMenu(menuInvaders);
     delay(200);
     return;
   }
@@ -2283,6 +2288,208 @@ void InvadersGame() {
   }
 
   drawInvadersGame();
+}
+
+const uint8_t simonMaxSequence = 64;
+const uint8_t simonPlaybackShow = 0;
+const uint8_t simonPlaybackGap = 1;
+const uint8_t simonAwaitInput = 2;
+const uint8_t simonInputFeedback = 3;
+const uint8_t simonFailed = 4;
+const uint8_t simonWon = 5;
+uint8_t simonSequence[simonMaxSequence];
+uint8_t simonSequenceLength = 1;
+uint8_t simonPlaybackIndex = 0;
+uint8_t simonInputIndex = 0;
+uint8_t simonState = simonPlaybackShow;
+uint8_t simonLitDirection = 0;
+bool simonStarted = false;
+bool simonButtonsWerePressed = false;
+unsigned long simonStepStarted = 0;
+
+void startSimonGame() {
+  simonSequenceLength = 1;
+  simonSequence[0] = random(0, 4);
+  simonPlaybackIndex = 0;
+  simonInputIndex = 0;
+  simonState = simonPlaybackShow;
+  simonLitDirection = simonSequence[0];
+  simonStarted = true;
+  simonStepStarted = millis();
+  simonButtonsWerePressed =
+    readSinglePlayerButton(ru, lu) || readSinglePlayerButton(rd, ld) ||
+    readSinglePlayerButton(rl, ll) || readSinglePlayerButton(rr, lr);
+}
+
+void drawSimonArrow(uint8_t direction, bool highlighted) {
+  uint16_t color = SSD1306_WHITE;
+  if (direction == 0) {
+    if (highlighted) {
+      display.fillTriangle(64, 13, 56, 23, 72, 23, color);
+      display.fillRect(61, 23, 6, 8, color);
+    } else {
+      display.drawTriangle(64, 13, 56, 23, 72, 23, color);
+      display.drawRect(61, 23, 6, 8, color);
+    }
+  } else if (direction == 1) {
+    if (highlighted) {
+      display.fillTriangle(64, 52, 56, 42, 72, 42, color);
+      display.fillRect(61, 34, 6, 8, color);
+    } else {
+      display.drawTriangle(64, 52, 56, 42, 72, 42, color);
+      display.drawRect(61, 34, 6, 8, color);
+    }
+  } else if (direction == 2) {
+    if (highlighted) {
+      display.fillTriangle(23, 34, 33, 26, 33, 42, color);
+      display.fillRect(33, 31, 10, 6, color);
+    } else {
+      display.drawTriangle(23, 34, 33, 26, 33, 42, color);
+      display.drawRect(33, 31, 10, 6, color);
+    }
+  } else {
+    if (highlighted) {
+      display.fillTriangle(105, 34, 95, 26, 95, 42, color);
+      display.fillRect(85, 31, 10, 6, color);
+    } else {
+      display.drawTriangle(105, 34, 95, 26, 95, 42, color);
+      display.drawRect(85, 31, 10, 6, color);
+    }
+  }
+}
+
+void drawSimonGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(2, 1);
+  display.print("ROUND:");
+  display.print(simonSequenceLength);
+  display.setCursor(76, 1);
+  display.print("BEST:");
+  display.print(simonHighScore);
+
+  display.setCursor(2, 10);
+  if (simonState == simonPlaybackShow || simonState == simonPlaybackGap) {
+    display.print("WATCH");
+  } else if (simonState == simonAwaitInput || simonState == simonInputFeedback) {
+    display.print("REPEAT");
+  } else if (simonState == simonFailed) {
+    display.print("WRONG! SCORE:");
+    display.print(simonSequenceLength - 1);
+  } else {
+    display.print("PERFECT! SCORE:");
+    display.print(simonSequenceLength);
+  }
+
+  for (uint8_t direction = 0; direction < 4; direction++) {
+    drawSimonArrow(direction,
+                   (simonState == simonPlaybackShow ||
+                    simonState == simonInputFeedback) &&
+                     simonLitDirection == direction);
+  }
+
+  if (simonState == simonFailed || simonState == simonWon) {
+    display.setCursor(2, 55);
+    display.print(leftHandedMode ? "LS=Retry RS=Menu" : "RS=Retry LS=Menu");
+  } else {
+    display.setCursor(2, 55);
+    display.print(leftHandedMode ? "RS=Menu" : "LS=Menu");
+  }
+  display.display();
+}
+
+void SimonGame() {
+  if (!simonStarted) {
+    startSimonGame();
+  }
+
+  if (simonState == simonFailed || simonState == simonWon) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    if (readButton(singlePlayerSelectPin()) == LOW) {
+      startSimonGame();
+      delay(200);
+    } else if (readButton(singlePlayerBackPin()) == LOW) {
+      simonStarted = false;
+      returnToMainMenu(menuSimon);
+      delay(200);
+    }
+    drawSimonGame();
+    return;
+  }
+
+  if (readButton(singlePlayerBackPin()) == LOW) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    simonStarted = false;
+    returnToMainMenu(menuSimon);
+    delay(200);
+    return;
+  }
+
+  unsigned long now = millis();
+  bool upPressed = readSinglePlayerButton(ru, lu);
+  bool downPressed = readSinglePlayerButton(rd, ld);
+  bool leftPressed = readSinglePlayerButton(rl, ll);
+  bool rightPressed = readSinglePlayerButton(rr, lr);
+  bool directionPressed = upPressed || downPressed || leftPressed || rightPressed;
+  uint8_t pressedDirection = upPressed ? 0 : downPressed ? 1 :
+                             leftPressed ? 2 : 3;
+
+  if (simonState == simonPlaybackShow && now - simonStepStarted >= 420) {
+    simonLitDirection = 255;
+    simonState = simonPlaybackGap;
+    simonStepStarted = now;
+  } else if (simonState == simonPlaybackGap && now - simonStepStarted >= 180) {
+    simonPlaybackIndex++;
+    if (simonPlaybackIndex >= simonSequenceLength) {
+      simonState = simonAwaitInput;
+      simonInputIndex = 0;
+    } else {
+      simonLitDirection = simonSequence[simonPlaybackIndex];
+      simonState = simonPlaybackShow;
+    }
+    simonStepStarted = now;
+  } else if (simonState == simonAwaitInput) {
+    if (directionPressed && !simonButtonsWerePressed) {
+      if (pressedDirection == simonSequence[simonInputIndex]) {
+        simonLitDirection = pressedDirection;
+        simonInputIndex++;
+        simonState = simonInputFeedback;
+        simonStepStarted = now;
+      } else {
+        simonState = simonFailed;
+      }
+    }
+  } else if (simonState == simonInputFeedback &&
+             now - simonStepStarted >= 220) {
+    simonLitDirection = 255;
+    if (simonInputIndex >= simonSequenceLength) {
+      if (simonSequenceLength > simonHighScore) {
+        simonHighScore = simonSequenceLength;
+        highScoresDirty = true;
+      }
+      if (simonSequenceLength >= simonMaxSequence) {
+        simonState = simonWon;
+      } else {
+        simonSequence[simonSequenceLength] = random(0, 4);
+        simonSequenceLength++;
+        simonPlaybackIndex = 0;
+        simonInputIndex = 0;
+        simonLitDirection = simonSequence[0];
+        simonState = simonPlaybackShow;
+      }
+    } else {
+      simonState = simonAwaitInput;
+    }
+    simonStepStarted = now;
+  }
+
+  simonButtonsWerePressed = directionPressed;
+  drawSimonGame();
 }
 
 // two-player pong--------------------------------
@@ -2526,10 +2733,8 @@ void PongGame() {
       pongModeChosen = true;
       startPongGame();
     } else if (readButton(ls) == LOW) {
-      mode = 0;
-      viewingMode = 3;
       pongModeWaitRelease = true;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuPong);
       return;
     } else {
       drawPongModeSelect();
@@ -2560,9 +2765,7 @@ void PongGame() {
       pongGameOver = false;
       pongModeChosen = false;
       pongModeWaitRelease = true;
-      mode = 0;
-      viewingMode = 3;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuPong);
     }
     drawPongGameOver();
     return;
@@ -2573,9 +2776,7 @@ void PongGame() {
     pongGameOver = false;
     pongModeChosen = false;
     pongModeWaitRelease = true;
-    mode = 0;
-    viewingMode = 3;
-    waitForMenuRelease = true;
+    returnToMainMenu(menuPong);
     return;
   }
 
@@ -2818,9 +3019,7 @@ void DuelGame() {
       startDuelGame();
     } else if (selectTapped[1] && !selectPressed[0]) {
       duelStarted = false;
-      mode = 0;
-      viewingMode = 0;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuDuel);
     }
     drawDuelGameOver();
     return;
@@ -2912,8 +3111,7 @@ void MouseEmulator() {
       exitHoldStart = millis();
     }
     if (millis() - exitHoldStart > 200) {
-      mode = 0;
-      waitForMenuRelease = true;
+      returnToMainMenu(menuMouse);
     }
   } else {
     exitHoldStart = 0;
@@ -2956,7 +3154,7 @@ void MouseEmulator() {
 }
 //settings-----------------------------------------
 void Settings() {
-  if (mode == 7 && cnt % 20 == 0) {
+  if (mode == settingsMode && cnt % 20 == 0) {
     if (waitForSettingsRelease) {
       if (readButton(rs) == HIGH) {
         waitForSettingsRelease = false;
@@ -2996,10 +3194,13 @@ const games gameList[] = {
   PongGame,
   DuelGame,
   MouseEmulator,
-  Settings,
   SnakeGame,
-  InvadersGame
+  InvadersGame,
+  SimonGame,
+  Settings
 };
+static_assert(ARRAY_LENGTH(viewingModes) == ARRAY_LENGTH(gameList),
+              "Every menu entry must have a matching game handler");
 
 void setup() {
   const uint8_t buttonPins[] = { ru, rd, rl, rr, rs, lu, ld, ll, lr, ls };
@@ -3045,7 +3246,7 @@ void loop() {
     } else if (cnt % 15 == 0) {
       if (readButton(rs) == LOW) {
         mode = viewingMode + 1;
-        if (mode == 7) {
+        if (mode == settingsMode) {
           waitForSettingsRelease = true;
         }
       }
