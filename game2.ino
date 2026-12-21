@@ -16,10 +16,12 @@ uint8_t scrollSensitivity = 1;
 bool mouseAccelerationEnabled = false;
 uint8_t mouseAccelerationRate = 5;
 bool orientationFlipped = false;
+bool leftHandedMode = false;
 bool settingsDirty = false;
 bool highScoresDirty = false;
 uint32_t flappyHighScore = 0;
 uint32_t dinoHighScore = 0;
+uint32_t snakeHighScore = 0;
 uint32_t game2048BestScore = 0;
 const uint8_t max2048Saves = 8;
 const uint8_t no2048SaveSlot = 255;
@@ -43,6 +45,7 @@ void loadSettingsFromNVS() {
   mouseAccelerationEnabled = preferences.getBool("mouseAccel", false);
   mouseAccelerationRate = preferences.getUChar("mouseAccelRate", 5);
   orientationFlipped = preferences.getBool("flipOrient", false);
+  leftHandedMode = preferences.getBool("leftHanded", false);
   if (mouseAccelerationRate < 1 || mouseAccelerationRate > 10) {
     mouseAccelerationRate = 5;
   }
@@ -54,6 +57,7 @@ void loadSettingsFromNVS() {
   if (dinoHighScore == 0) {
     dinoHighScore = preferences.getUShort("dinoHigh", 0);
   }
+  snakeHighScore = preferences.getUInt("snakeHigh", 0);
   game2048BestScore = preferences.getUInt("2048BestTile", 0);
   saved2048Count = preferences.getUChar("2048Slots", 0);
   if (saved2048Count > max2048Saves) {
@@ -69,8 +73,10 @@ void saveSettingsToNVS() {
   preferences.putBool("mouseAccel", mouseAccelerationEnabled);
   preferences.putUChar("mouseAccelRate", mouseAccelerationRate);
   preferences.putBool("flipOrient", orientationFlipped);
+  preferences.putBool("leftHanded", leftHandedMode);
   preferences.putUInt("flappyHigh", flappyHighScore);
   preferences.putUInt("dinoHigh", dinoHighScore);
+  preferences.putUInt("snakeHigh", snakeHighScore);
   preferences.putUInt("2048BestTile", game2048BestScore);
   preferences.end();
   settingsDirty = false;
@@ -108,6 +114,18 @@ uint8_t mappedButtonPin(uint8_t pin) {
 
 int readButton(uint8_t pin) {
   return digitalRead(mappedButtonPin(pin));
+}
+
+bool readSinglePlayerButton(uint8_t rightSidePin, uint8_t leftSidePin) {
+  return readButton(leftHandedMode ? leftSidePin : rightSidePin) == LOW;
+}
+
+uint8_t singlePlayerSelectPin() {
+  return leftHandedMode ? ls : rs;
+}
+
+uint8_t singlePlayerBackPin() {
+  return leftHandedMode ? rs : ls;
 }
 
 unsigned long cnt = 0;
@@ -215,20 +233,20 @@ void drawFlappyGameOver() {
   display.print("Score:");
   display.print(flappyScore);
   display.setCursor(10, 46);
-  display.print("RS=Retry  LS=Menu");
+  display.print(leftHandedMode ? "LS=Retry  RS=Menu" : "RS=Retry  LS=Menu");
   display.display();
 }
 
 
-const String modes[7]{ "menu", "DinoGame", "2048", "FlappyBird", "Duel", "Mouse", "Settings" };
+const String modes[9]{ "menu", "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake" };
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[6]{ "DinoGame", "2048", "FlappyBird", "Duel", "Mouse", "Settings" };
+const String viewingModes[8]{ "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake" };
 int viewingMode = 0;
-const String SettingsOptions[6]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Back" };
+const String SettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int settingsOption = 0;
 bool waitForSettingsRelease = false;
-const String viewingSettingsOptions[6]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Back" };
+const String viewingSettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int viewingSettingsOption = 0;
 
 //function pointer array for settings--------------------------------
@@ -339,6 +357,25 @@ void changeOrientation() {
     printCenteredText(String("Flip: ") + (orientationFlipped ? "On" : "Off"), 1);
   }
 }
+void changeLeftHandedMode() {
+  if (cnt % 20 == 0) {
+    bool upPressed = readButton(ru) == LOW;
+    bool downPressed = readButton(rd) == LOW;
+    bool confirmPressed = readButton(rs) == LOW;
+    if (upPressed) {
+      leftHandedMode = true;
+      settingsDirty = true;
+    }
+    if (downPressed) {
+      leftHandedMode = false;
+      settingsDirty = true;
+    }
+    if (confirmPressed) {
+      returnToSettings();
+    }
+    printCenteredText(String("Left-Handed: ") + (leftHandedMode ? "On" : "Off"), 1);
+  }
+}
 void back() {
   if (settingsDirty) {
     saveSettingsToNVS();
@@ -354,6 +391,7 @@ const settingsFunctions settingsFunctionList[] = {
   changeMouseAcceleration,
   changeMouseAccelerationRate,
   changeOrientation,
+  changeLeftHandedMode,
   back
 };
 
@@ -414,7 +452,7 @@ unsigned long dinoLastFrame = 0;
 void spawnDinoObstacle(uint8_t obstacleIndex, int x) {
   DinoObstacle &obstacle = dinoObstacles[obstacleIndex];
   obstacle.x = x;
-  obstacle.hasFlyingDino = random(0, 4) == 0;
+  obstacle.hasFlyingDino = random(0, 10) == 0;
   if (obstacle.hasFlyingDino) {
     obstacle.cactusCount = 0;
     obstacle.flyingDinoY = dinoGroundY - random(25, 30);
@@ -449,7 +487,7 @@ void spawnInitialDinoObstacles() {
   int nextX = 128;
   for (uint8_t i = 0; i < dinoObstacleSlots; i++) {
     spawnDinoObstacle(i, nextX);
-    nextX += dinoObstacleWidth(i) + dinoObstacleSpeed() * random(12, 29);
+    nextX += dinoObstacleWidth(i) + dinoObstacleSpeed() * random(15, 36);
   }
 }
 
@@ -463,7 +501,7 @@ void startDinoGame() {
   dinoScore = 0;
   dinoWavesPassed = 0;
   spawnInitialDinoObstacles();
-  dinoJumpWasPressed = readButton(ru) == LOW;
+  dinoJumpWasPressed = readSinglePlayerButton(ru, lu);
   dinoLastFrame = millis();
 }
 
@@ -534,7 +572,7 @@ void drawDinoGameOver() {
   display.print("Hi:");
   display.print(dinoHighScore);
   display.setCursor(10, 52);
-  display.print("RS=Retry LS=Menu");
+  display.print(leftHandedMode ? "LS=Retry RS=Menu" : "RS=Retry LS=Menu");
   display.display();
 }
 
@@ -580,11 +618,11 @@ void DinoGame() {
       saveSettingsToNVS();
     }
     drawDinoGameOver();
-    if (!readButton(rs)) {
+    if (readButton(singlePlayerSelectPin()) == LOW) {
       startDinoGame();
       delay(200);
     }
-    if (!readButton(ls)) {
+    if (readButton(singlePlayerBackPin()) == LOW) {
       mode = 0;
       viewingMode = 0;
       dinoStarted = false;
@@ -617,9 +655,9 @@ void DinoGame() {
   unsigned long now = millis();
   if (now - dinoLastFrame > 50) {
     dinoLastFrame = now;
-    bool jumpPressed = readButton(ru) == LOW;
+    bool jumpPressed = readSinglePlayerButton(ru, lu);
     bool onGround = dinoY == dinoGroundY - dinoHeight;
-    dinoDucking = readButton(rd) == LOW && onGround;
+    dinoDucking = readSinglePlayerButton(rd, ld) && onGround;
     if (jumpPressed && !dinoJumpWasPressed && onGround && !dinoDucking) {
       dinoJumpScale = dinoObstacleSpeed() / 4.0f;
       dinoVy = -7.3f * dinoJumpScale;
@@ -655,7 +693,7 @@ void DinoGame() {
             }
           }
         }
-        int nextX = farthestRight + dinoObstacleSpeed() * random(12, 29);
+        int nextX = farthestRight + dinoObstacleSpeed() * random(15, 36);
         spawnDinoObstacle(i, nextX);
       }
     }
@@ -758,10 +796,10 @@ void start2048Game() {
   update2048Score();
   game2048MovesSinceAutoSave = 0;
   game2048LastAutoSaveScore = score2048;
-  game2048UpWasPressed = readButton(ru) == LOW;
-  game2048DownWasPressed = readButton(rd) == LOW;
-  game2048LeftWasPressed = readButton(rl) == LOW;
-  game2048RightWasPressed = readButton(rr) == LOW;
+  game2048UpWasPressed = readSinglePlayerButton(ru, lu);
+  game2048DownWasPressed = readSinglePlayerButton(rd, ld);
+  game2048LeftWasPressed = readSinglePlayerButton(rl, ll);
+  game2048RightWasPressed = readSinglePlayerButton(rr, lr);
 }
 
 bool collapse2048Line(const uint32_t input[4], uint32_t output[4]) {
@@ -921,7 +959,7 @@ void draw2048GameOver() {
   display.print("Best:");
   display.print(game2048BestScore);
   display.setCursor(10, 52);
-  display.print("RS=Retry RS+LS=Menu");
+  display.print(leftHandedMode ? "LS=Retry RS+LS=Menu" : "RS=Retry RS+LS=Menu");
   display.display();
 }
 
@@ -1091,10 +1129,10 @@ int loadLast2048Game() {
   update2048Score();
   game2048MovesSinceAutoSave = 0;
   game2048LastAutoSaveScore = score2048;
-  game2048UpWasPressed = readButton(ru) == LOW;
-  game2048DownWasPressed = readButton(rd) == LOW;
-  game2048LeftWasPressed = readButton(rl) == LOW;
-  game2048RightWasPressed = readButton(rr) == LOW;
+  game2048UpWasPressed = readSinglePlayerButton(ru, lu);
+  game2048DownWasPressed = readSinglePlayerButton(rd, ld);
+  game2048LeftWasPressed = readSinglePlayerButton(rl, ll);
+  game2048RightWasPressed = readSinglePlayerButton(rr, lr);
   return 1;
 }
 
@@ -1185,10 +1223,10 @@ bool load2048Game(uint8_t slot) {
   update2048Score();
   game2048MovesSinceAutoSave = 0;
   game2048LastAutoSaveScore = score2048;
-  game2048UpWasPressed = readButton(ru) == LOW;
-  game2048DownWasPressed = readButton(rd) == LOW;
-  game2048LeftWasPressed = readButton(rl) == LOW;
-  game2048RightWasPressed = readButton(rr) == LOW;
+  game2048UpWasPressed = readSinglePlayerButton(ru, lu);
+  game2048DownWasPressed = readSinglePlayerButton(rd, ld);
+  game2048LeftWasPressed = readSinglePlayerButton(rl, ll);
+  game2048RightWasPressed = readSinglePlayerButton(rr, lr);
   game2048MenuOpen = false;
   return true;
 }
@@ -1415,7 +1453,8 @@ void draw2048Menu() {
     if (game2048NeedsTile8) {
       display.print("REACH TILE 8 TO SAVE");
     } else {
-      display.print(game2048StorageError ? "SAVE ERROR" : "RS=Select LS=Resume");
+      display.print(game2048StorageError ? "SAVE ERROR" :
+                   (leftHandedMode ? "LS=Select RS=Resume" : "RS=Select LS=Resume"));
     }
   } else if (game2048MenuPage == 1) {
     display.setCursor(2, 1);
@@ -1441,14 +1480,16 @@ void draw2048Menu() {
       }
     }
     display.setCursor(2, 54);
-    display.print(game2048StorageError ? "LOAD ERROR" : "RS=Open LS=Back");
+    display.print(game2048StorageError ? "LOAD ERROR" :
+                 (leftHandedMode ? "LS=Open RS=Back" : "RS=Open LS=Back"));
   } else if (game2048MenuPage == 2) {
     display.setCursor(2, 5);
     display.print("ALL 8 SAVES FULL");
     display.setCursor(2, 23);
     display.print("Overwrite oldest #1?");
     display.setCursor(2, 48);
-    display.print(game2048StorageError ? "SAVE ERROR" : "RS=Overwrite LS=Cancel");
+    display.print(game2048StorageError ? "SAVE ERROR" :
+                 (leftHandedMode ? "LS=Overwrite RS=Cancel" : "RS=Overwrite LS=Cancel"));
   } else if (game2048MenuPage == 3) {
     display.setCursor(4, 19);
     display.print("SAVED TO SLOT #");
@@ -1466,18 +1507,19 @@ void draw2048Menu() {
       display.print("UNSAVED GAME");
     }
     display.setCursor(2, 48);
-    display.print(game2048StorageError ? "DELETE ERROR" : "RS=Delete LS=Cancel");
+    display.print(game2048StorageError ? "DELETE ERROR" :
+                 (leftHandedMode ? "LS=Delete RS=Cancel" : "RS=Delete LS=Cancel"));
   }
   display.display();
 }
 
 void handle2048Menu() {
-  bool upPressed = readButton(ru) == LOW;
-  bool downPressed = readButton(rd) == LOW;
-  bool leftPressed = readButton(rl) == LOW;
-  bool rightPressed = readButton(rr) == LOW;
-  bool selectPressed = readButton(rs) == LOW;
-  bool backPressed = readButton(ls) == LOW;
+  bool upPressed = readSinglePlayerButton(ru, lu);
+  bool downPressed = readSinglePlayerButton(rd, ld);
+  bool leftPressed = readSinglePlayerButton(rl, ll);
+  bool rightPressed = readSinglePlayerButton(rr, lr);
+  bool selectPressed = readButton(singlePlayerSelectPin()) == LOW;
+  bool backPressed = readButton(singlePlayerBackPin()) == LOW;
   bool upTapped = upPressed && !game2048MenuUpWasPressed;
   bool downTapped = downPressed && !game2048MenuDownWasPressed;
   bool leftTapped = leftPressed && !game2048MenuLeftWasPressed;
@@ -1651,7 +1693,8 @@ void Game2048() {
       saveSettingsToNVS();
     }
     draw2048GameOver();
-    if (rsPressed && !lsPressed) {
+    if (readButton(singlePlayerSelectPin()) == LOW &&
+        readButton(singlePlayerBackPin()) == HIGH) {
       if (clearLast2048Game()) {
         start2048Game();
       } else {
@@ -1663,10 +1706,10 @@ void Game2048() {
     return;
   }
 
-  bool upPressed = readButton(ru) == LOW;
-  bool downPressed = readButton(rd) == LOW;
-  bool leftPressed = readButton(rl) == LOW;
-  bool rightPressed = readButton(rr) == LOW;
+  bool upPressed = readSinglePlayerButton(ru, lu);
+  bool downPressed = readSinglePlayerButton(rd, ld);
+  bool leftPressed = readSinglePlayerButton(rl, ll);
+  bool rightPressed = readSinglePlayerButton(rr, lr);
   bool moved = false;
   if (upPressed && !game2048UpWasPressed) {
     moved = move2048(0);
@@ -1706,11 +1749,11 @@ void FlappyBird() {
       saveSettingsToNVS();
     }
     drawFlappyGameOver();
-    if (!readButton(rs)) {
+    if (readButton(singlePlayerSelectPin()) == LOW) {
       startFlappyGame();
       delay(200);
     }
-    if (!readButton(ls)) {
+    if (readButton(singlePlayerBackPin()) == LOW) {
       mode = 0;
       viewingMode = 0;
       flappyStarted = false;
@@ -1723,7 +1766,7 @@ void FlappyBird() {
   unsigned long now = millis();
   if (now - flappyLastFrame > 70) {
     flappyLastFrame = now;
-    if (!readButton(ru) && flappyBirdY > 0) {
+    if (readSinglePlayerButton(ru, lu) && flappyBirdY > 0) {
       flappyBirdVy = -4;
     }
     flappyBirdVy += 1;
@@ -1732,7 +1775,7 @@ void FlappyBird() {
       flappyBirdY = 0;
       flappyBirdVy = 0;
     }
-    uint32_t pipeSpeed = 2;
+    uint32_t pipeSpeed = 3;
     if (flappyPipesPassed > 20) {
       pipeSpeed += (flappyPipesPassed - 20 + 4) / 5;
     }
@@ -1757,6 +1800,495 @@ void FlappyBird() {
     }
   }
   drawFlappyGame();
+}
+
+const uint8_t snakeGridWidth = 16;
+const uint8_t snakeGridHeight = 6;
+const uint8_t snakeCellCount = snakeGridWidth * snakeGridHeight;
+const uint8_t snakeCellSize = 8;
+struct SnakeSegment {
+  uint8_t x;
+  uint8_t y;
+};
+SnakeSegment snakeBody[snakeCellCount];
+uint8_t snakeLength = 3;
+uint8_t snakeDirection = 0;
+uint8_t snakeNextDirection = 0;
+uint8_t snakeFoodX = 0;
+uint8_t snakeFoodY = 0;
+bool snakeStarted = false;
+bool snakeGameOver = false;
+bool snakeWon = false;
+unsigned long snakeLastMove = 0;
+
+bool spawnSnakeFood() {
+  uint8_t emptyCells[snakeCellCount];
+  uint8_t emptyCount = 0;
+  for (uint8_t cell = 0; cell < snakeCellCount; cell++) {
+    uint8_t x = cell % snakeGridWidth;
+    uint8_t y = cell / snakeGridWidth;
+    bool occupied = false;
+    for (uint8_t i = 0; i < snakeLength; i++) {
+      if (snakeBody[i].x == x && snakeBody[i].y == y) {
+        occupied = true;
+        break;
+      }
+    }
+    if (!occupied) {
+      emptyCells[emptyCount++] = cell;
+    }
+  }
+  if (emptyCount == 0) {
+    return false;
+  }
+  uint8_t foodCell = emptyCells[random(0, emptyCount)];
+  snakeFoodX = foodCell % snakeGridWidth;
+  snakeFoodY = foodCell / snakeGridWidth;
+  return true;
+}
+
+void startSnakeGame() {
+  snakeLength = 3;
+  snakeBody[0] = { 8, 3 };
+  snakeBody[1] = { 7, 3 };
+  snakeBody[2] = { 6, 3 };
+  snakeDirection = 0;
+  snakeNextDirection = 0;
+  snakeGameOver = false;
+  snakeWon = false;
+  snakeStarted = true;
+  snakeLastMove = millis();
+  spawnSnakeFood();
+}
+
+void drawSnakeGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  if (snakeGameOver) {
+    display.setCursor(32, 5);
+    display.print(snakeWon ? "YOU WIN!" : "GAME OVER");
+    display.setCursor(10, 23);
+    display.print("SCORE:");
+    display.print(snakeLength - 3);
+    display.setCursor(70, 23);
+    display.print("HI:");
+    display.print(snakeHighScore);
+    display.setCursor(2, 53);
+    display.print(leftHandedMode ? "LS=Retry RS=Menu" : "RS=Retry LS=Menu");
+  } else {
+    display.drawLine(0, 49, 127, 49, SSD1306_WHITE);
+    for (uint8_t i = 0; i < snakeLength; i++) {
+      int x = snakeBody[i].x * snakeCellSize;
+      int y = snakeBody[i].y * snakeCellSize;
+      display.fillRect(x + 1, y + 1, 6, 6, SSD1306_WHITE);
+    }
+    display.fillCircle(snakeFoodX * snakeCellSize + 4,
+                       snakeFoodY * snakeCellSize + 4, 3, SSD1306_WHITE);
+    display.setCursor(2, 53);
+    display.print("S:");
+    display.print(snakeLength - 3);
+    display.setCursor(40, 53);
+    display.print("HI:");
+    display.print(snakeHighScore);
+    display.setCursor(82, 53);
+    display.print(leftHandedMode ? "RS=Menu" : "LS=Menu");
+  }
+  display.display();
+}
+
+void SnakeGame() {
+  if (!snakeStarted) {
+    startSnakeGame();
+  }
+
+  if (snakeGameOver) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    if (readButton(singlePlayerSelectPin()) == LOW) {
+      startSnakeGame();
+      delay(200);
+    } else if (readButton(singlePlayerBackPin()) == LOW) {
+      snakeStarted = false;
+      mode = 0;
+      viewingMode = 7;
+      waitForMenuRelease = true;
+      delay(200);
+    }
+    drawSnakeGame();
+    return;
+  }
+
+  if (readButton(singlePlayerBackPin()) == LOW) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    snakeStarted = false;
+    mode = 0;
+    viewingMode = 7;
+    waitForMenuRelease = true;
+    delay(200);
+    return;
+  }
+
+  uint8_t requestedDirection = snakeNextDirection;
+  if (readSinglePlayerButton(ru, lu)) {
+    requestedDirection = 3;
+  } else if (readSinglePlayerButton(rd, ld)) {
+    requestedDirection = 1;
+  } else if (readSinglePlayerButton(rl, ll)) {
+    requestedDirection = 2;
+  } else if (readSinglePlayerButton(rr, lr)) {
+    requestedDirection = 0;
+  }
+  if (requestedDirection != (snakeDirection + 2) % 4) {
+    snakeNextDirection = requestedDirection;
+  }
+
+  if (millis() - snakeLastMove >= 250) {
+    snakeLastMove = millis();
+    snakeDirection = snakeNextDirection;
+    int nextX = snakeBody[0].x;
+    int nextY = snakeBody[0].y;
+    if (snakeDirection == 0) nextX++;
+    if (snakeDirection == 1) nextY++;
+    if (snakeDirection == 2) nextX--;
+    if (snakeDirection == 3) nextY--;
+
+    bool eating = nextX == snakeFoodX && nextY == snakeFoodY;
+    if (nextX < 0 || nextX >= snakeGridWidth ||
+        nextY < 0 || nextY >= snakeGridHeight) {
+      snakeGameOver = true;
+    } else {
+      uint8_t collisionSegments = snakeLength - (eating ? 0 : 1);
+      for (uint8_t i = 0; i < collisionSegments; i++) {
+        if (snakeBody[i].x == nextX && snakeBody[i].y == nextY) {
+          snakeGameOver = true;
+          break;
+        }
+      }
+    }
+
+    if (!snakeGameOver) {
+      if (eating) {
+        snakeLength++;
+        uint32_t score = snakeLength - 3;
+        if (score > snakeHighScore) {
+          snakeHighScore = score;
+          highScoresDirty = true;
+        }
+      }
+      for (int i = snakeLength - 1; i > 0; i--) {
+        snakeBody[i] = snakeBody[i - 1];
+      }
+      snakeBody[0].x = nextX;
+      snakeBody[0].y = nextY;
+      if (eating && !spawnSnakeFood()) {
+        snakeGameOver = true;
+        snakeWon = true;
+      }
+    }
+  }
+  drawSnakeGame();
+}
+
+// two-player pong--------------------------------
+int pongPaddleY[2] = {24, 24};
+int pongBallX = 64;
+int pongBallY = 32;
+int pongBallVx = 2;
+int pongBallVy = 1;
+uint8_t pongScore[2] = {0, 0};
+bool pongStarted = false;
+bool pongGameOver = false;
+bool pongServePaused = false;
+bool pongModeChosen = false;
+bool pongSinglePlayer = true;
+bool pongModeWaitRelease = true;
+bool pongModeUpWasPressed = false;
+bool pongModeDownWasPressed = false;
+unsigned long pongServeUntil = 0;
+unsigned long pongLastFrame = 0;
+unsigned long pongCpuLastMove = 0;
+bool pongSelectWasPressed[2] = {false, false};
+
+uint8_t pongHumanPaddleIndex() {
+  return leftHandedMode ? 0 : 1;
+}
+
+void startPongGame() {
+  pongPaddleY[0] = 24;
+  pongPaddleY[1] = 24;
+  pongScore[0] = 0;
+  pongScore[1] = 0;
+  pongStarted = true;
+  pongGameOver = false;
+  pongServePaused = true;
+  pongServeUntil = millis() + 800;
+  pongBallX = 64;
+  pongBallY = 32;
+  pongBallVx = random(0, 2) ? 2 : -2;
+  pongBallVy = random(0, 2) ? 1 : -1;
+  pongLastFrame = millis();
+  pongCpuLastMove = pongLastFrame;
+  pongSelectWasPressed[0] = readButton(ls) == LOW;
+  pongSelectWasPressed[1] = readButton(rs) == LOW;
+}
+
+void drawPongModeSelect() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(31, 5);
+  display.print("PONG MODE");
+  display.setCursor(26, 22);
+  display.print(pongSinglePlayer ? "> 1 PLAYER" : "  1 PLAYER");
+  display.setCursor(26, 34);
+  display.print(pongSinglePlayer ? "  2 PLAYER" : "> 2 PLAYER");
+  display.setCursor(15, 53);
+  display.print("UP/DOWN  RS=PLAY");
+  display.display();
+}
+
+void servePongBall(int direction) {
+  pongBallX = 64;
+  pongBallY = 32;
+  pongBallVx = direction * 2;
+  pongBallVy = random(0, 2) ? 1 : -1;
+  pongServePaused = true;
+  pongServeUntil = millis() + 700;
+  pongCpuLastMove = millis();
+}
+
+void drawPongGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setCursor(48, 0);
+  display.print(pongScore[0]);
+  display.print(" : ");
+  display.print(pongScore[1]);
+  for (int y = 8; y < 56; y += 6) {
+    display.drawPixel(64, y, SSD1306_WHITE);
+  }
+
+  display.fillRect(3, pongPaddleY[0], 4, 20, SSD1306_WHITE);
+  display.fillRect(121, pongPaddleY[1], 4, 20, SSD1306_WHITE);
+  display.fillCircle(pongBallX, pongBallY, 3, SSD1306_WHITE);
+
+  if (pongSinglePlayer) {
+    display.setCursor(leftHandedMode ? 88 : 10, 0);
+    display.print("CPU");
+  }
+  if (pongServePaused) {
+    display.setCursor(50, 58);
+    display.print("READY");
+  }
+  display.display();
+}
+
+void drawPongGameOver() {
+  display.clearDisplay();
+  display.setTextSize(2);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(16, 7);
+  if (pongSinglePlayer) {
+    display.print(pongScore[pongHumanPaddleIndex()] >= 7 ? "YOU WIN!" : "CPU WINS!");
+  } else if (pongScore[0] >= 7) {
+    display.print("P1 WINS!");
+  } else {
+    display.print("P2 WINS!");
+  }
+  display.setTextSize(1);
+  display.setCursor(18, 31);
+  display.print(pongScore[0]);
+  display.print(" : ");
+  display.print(pongScore[1]);
+  display.setCursor(17, 44);
+  display.print("RS = Retry");
+  display.setCursor(17, 56);
+  display.print("LS = Menu");
+  display.display();
+}
+
+void updatePongGame() {
+  unsigned long now = millis();
+  if (pongServePaused) {
+    if (now >= pongServeUntil) {
+      pongServePaused = false;
+    }
+  } else if (now - pongLastFrame >= 25) {
+    pongLastFrame = now;
+
+    if (pongSinglePlayer) {
+      uint8_t humanPaddle = pongHumanPaddleIndex();
+      uint8_t cpuPaddle = 1 - humanPaddle;
+      uint8_t upPin = humanPaddle == 0 ? lu : ru;
+      uint8_t downPin = humanPaddle == 0 ? ld : rd;
+      if (readButton(upPin) == LOW && pongPaddleY[humanPaddle] > 8) {
+        pongPaddleY[humanPaddle] = max(8, pongPaddleY[humanPaddle] - 5);
+      }
+      if (readButton(downPin) == LOW && pongPaddleY[humanPaddle] < 36) {
+        pongPaddleY[humanPaddle] = min(36, pongPaddleY[humanPaddle] + 5);
+      }
+
+      int cpuDeficit = (int)pongScore[humanPaddle] - (int)pongScore[cpuPaddle];
+      if (cpuDeficit < 0) cpuDeficit = 0;
+      if (cpuDeficit > 3) cpuDeficit = 3;
+      uint8_t cpuMoveInterval = 80 - cpuDeficit * 10;
+      if (now - pongCpuLastMove >= cpuMoveInterval) {
+        pongCpuLastMove = now;
+        int cpuCenter = pongPaddleY[cpuPaddle] + 10;
+        if (pongBallY < cpuCenter - 2 && pongPaddleY[cpuPaddle] > 8) {
+          pongPaddleY[cpuPaddle] = max(8, pongPaddleY[cpuPaddle] - 1);
+        } else if (pongBallY > cpuCenter + 2 && pongPaddleY[cpuPaddle] < 36) {
+          pongPaddleY[cpuPaddle] = min(36, pongPaddleY[cpuPaddle] + 1);
+        }
+      }
+    } else {
+      if (readButton(lu) == LOW && pongPaddleY[0] > 8) {
+        pongPaddleY[0] = max(8, pongPaddleY[0] - 5);
+      }
+      if (readButton(ld) == LOW && pongPaddleY[0] < 36) {
+        pongPaddleY[0] = min(36, pongPaddleY[0] + 5);
+      }
+      if (readButton(ru) == LOW && pongPaddleY[1] > 8) {
+        pongPaddleY[1] = max(8, pongPaddleY[1] - 5);
+      }
+      if (readButton(rd) == LOW && pongPaddleY[1] < 36) {
+        pongPaddleY[1] = min(36, pongPaddleY[1] + 5);
+      }
+    }
+
+    pongBallX += pongBallVx;
+    pongBallY += pongBallVy;
+    if (pongBallY < 10) {
+      pongBallY = 10;
+      pongBallVy = abs(pongBallVy);
+    } else if (pongBallY > 52) {
+      pongBallY = 52;
+      pongBallVy = -abs(pongBallVy);
+    }
+
+    if (pongBallVx < 0 && pongBallX <= 8 &&
+        pongBallY + 2 >= pongPaddleY[0] &&
+        pongBallY - 2 <= pongPaddleY[0] + 20) {
+      pongBallX = 8;
+      pongBallVx = 2;
+      int impact = (pongBallY - (pongPaddleY[0] + 10)) / 4;
+      pongBallVy = impact < -2 ? -2 : (impact > 2 ? 2 : impact);
+      if (pongBallVy == 0) pongBallVy = random(0, 2) ? 1 : -1;
+    } else if (pongBallVx > 0 && pongBallX >= 119 &&
+               pongBallY + 2 >= pongPaddleY[1] &&
+               pongBallY - 2 <= pongPaddleY[1] + 20) {
+      pongBallX = 119;
+      pongBallVx = -2;
+      int impact = (pongBallY - (pongPaddleY[1] + 10)) / 4;
+      pongBallVy = impact < -2 ? -2 : (impact > 2 ? 2 : impact);
+      if (pongBallVy == 0) pongBallVy = random(0, 2) ? 1 : -1;
+    }
+
+    if (pongBallX < 0) {
+      pongScore[1]++;
+      if (pongScore[1] >= 7) {
+        pongGameOver = true;
+      } else {
+        servePongBall(-1);
+      }
+    } else if (pongBallX > 127) {
+      pongScore[0]++;
+      if (pongScore[0] >= 7) {
+        pongGameOver = true;
+      } else {
+        servePongBall(1);
+      }
+    }
+  }
+}
+
+void PongGame() {
+  if (!pongModeChosen) {
+    bool upPressed = readButton(ru) == LOW;
+    bool downPressed = readButton(rd) == LOW;
+    if (pongModeWaitRelease) {
+      if (readButton(rs) == HIGH && readButton(ls) == HIGH) {
+        pongModeWaitRelease = false;
+      }
+      pongModeUpWasPressed = upPressed;
+      pongModeDownWasPressed = downPressed;
+      drawPongModeSelect();
+      return;
+    }
+
+    if (upPressed && !pongModeUpWasPressed) {
+      pongSinglePlayer = true;
+    } else if (downPressed && !pongModeDownWasPressed) {
+      pongSinglePlayer = false;
+    }
+    pongModeUpWasPressed = upPressed;
+    pongModeDownWasPressed = downPressed;
+
+    if (readButton(rs) == LOW) {
+      pongModeChosen = true;
+      startPongGame();
+    } else if (readButton(ls) == LOW) {
+      mode = 0;
+      viewingMode = 3;
+      pongModeWaitRelease = true;
+      waitForMenuRelease = true;
+      return;
+    } else {
+      drawPongModeSelect();
+      return;
+    }
+  }
+
+  if (!pongStarted) {
+    startPongGame();
+  }
+
+  bool selectPressed[2] = {
+    readButton(ls) == LOW,
+    readButton(rs) == LOW
+  };
+  bool selectTapped[2] = {
+    selectPressed[0] && !pongSelectWasPressed[0],
+    selectPressed[1] && !pongSelectWasPressed[1]
+  };
+  pongSelectWasPressed[0] = selectPressed[0];
+  pongSelectWasPressed[1] = selectPressed[1];
+
+  if (pongGameOver) {
+    if (selectTapped[1] && !selectPressed[0]) {
+      startPongGame();
+    } else if (selectTapped[0] && !selectPressed[1]) {
+      pongStarted = false;
+      pongGameOver = false;
+      pongModeChosen = false;
+      pongModeWaitRelease = true;
+      mode = 0;
+      viewingMode = 3;
+      waitForMenuRelease = true;
+    }
+    drawPongGameOver();
+    return;
+  }
+
+  if (selectPressed[0] && selectPressed[1]) {
+    pongStarted = false;
+    pongGameOver = false;
+    pongModeChosen = false;
+    pongModeWaitRelease = true;
+    mode = 0;
+    viewingMode = 3;
+    waitForMenuRelease = true;
+    return;
+  }
+
+  updatePongGame();
+  drawPongGame();
 }
 
 // two-player shooter duel--------------------------------
@@ -2132,7 +2664,7 @@ void MouseEmulator() {
 }
 //settings-----------------------------------------
 void Settings() {
-  if (mode == 6 && cnt % 20 == 0) {
+  if (mode == 7 && cnt % 20 == 0) {
     if (waitForSettingsRelease) {
       if (readButton(rs) == HIGH) {
         waitForSettingsRelease = false;
@@ -2169,9 +2701,11 @@ const games gameList[] = {
   DinoGame,
   Game2048,
   FlappyBird,
+  PongGame,
   DuelGame,
   MouseEmulator,
-  Settings
+  Settings,
+  SnakeGame
 };
 
 void setup() {
@@ -2218,7 +2752,7 @@ void loop() {
     } else if (cnt % 15 == 0) {
       if (readButton(rs) == LOW) {
         mode = viewingMode + 1;
-        if (mode == 6) {
+        if (mode == 7) {
           waitForSettingsRelease = true;
         }
       }
