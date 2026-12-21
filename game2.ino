@@ -22,6 +22,7 @@ bool highScoresDirty = false;
 uint32_t flappyHighScore = 0;
 uint32_t dinoHighScore = 0;
 uint32_t snakeHighScore = 0;
+uint32_t invadersHighScore = 0;
 uint32_t game2048BestScore = 0;
 const uint8_t max2048Saves = 8;
 const uint8_t no2048SaveSlot = 255;
@@ -58,6 +59,7 @@ void loadSettingsFromNVS() {
     dinoHighScore = preferences.getUShort("dinoHigh", 0);
   }
   snakeHighScore = preferences.getUInt("snakeHigh", 0);
+  invadersHighScore = preferences.getUInt("invadersHigh", 0);
   game2048BestScore = preferences.getUInt("2048BestTile", 0);
   saved2048Count = preferences.getUChar("2048Slots", 0);
   if (saved2048Count > max2048Saves) {
@@ -77,6 +79,7 @@ void saveSettingsToNVS() {
   preferences.putUInt("flappyHigh", flappyHighScore);
   preferences.putUInt("dinoHigh", dinoHighScore);
   preferences.putUInt("snakeHigh", snakeHighScore);
+  preferences.putUInt("invadersHigh", invadersHighScore);
   preferences.putUInt("2048BestTile", game2048BestScore);
   preferences.end();
   settingsDirty = false;
@@ -238,10 +241,10 @@ void drawFlappyGameOver() {
 }
 
 
-const String modes[9]{ "menu", "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake" };
+const String modes[10]{ "menu", "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake", "Invaders" };
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[8]{ "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake" };
+const String viewingModes[9]{ "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Settings", "Snake", "Invaders" };
 int viewingMode = 0;
 const String SettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int settingsOption = 0;
@@ -1993,6 +1996,295 @@ void SnakeGame() {
   drawSnakeGame();
 }
 
+const uint8_t invadersColumns = 7;
+const uint8_t invadersRows = 3;
+const uint8_t invadersCount = invadersColumns * invadersRows;
+const uint8_t invadersFormationWidth = invadersColumns * 8 + (invadersColumns - 1) * 4;
+const uint8_t invadersBulletCount = 2;
+bool invadersAlive[invadersCount];
+int invadersFormationX = 24;
+int invadersFormationY = 12;
+int invadersDirection = 1;
+int invadersPlayerX = 59;
+int invadersPlayerBulletX = 0;
+int invadersPlayerBulletY = 0;
+int invadersEnemyBulletX[invadersBulletCount];
+int invadersEnemyBulletY[invadersBulletCount];
+bool invadersEnemyBulletActive[invadersBulletCount];
+uint32_t invadersScore = 0;
+uint8_t invadersLives = 3;
+uint8_t invadersWave = 1;
+bool invadersStarted = false;
+bool invadersGameOver = false;
+bool invadersWon = false;
+bool invadersPlayerBulletActive = false;
+unsigned long invadersLastMove = 0;
+unsigned long invadersLastAlienMove = 0;
+unsigned long invadersLastBulletMove = 0;
+unsigned long invadersLastShot = 0;
+unsigned long invadersLastEnemyShot = 0;
+
+void resetInvadersWave() {
+  for (uint8_t i = 0; i < invadersCount; i++) {
+    invadersAlive[i] = true;
+  }
+  invadersFormationX = 24;
+  invadersFormationY = 12;
+  invadersDirection = 1;
+}
+
+void startInvadersGame() {
+  invadersScore = 0;
+  invadersLives = 3;
+  invadersWave = 1;
+  invadersPlayerX = 59;
+  invadersPlayerBulletActive = false;
+  for (uint8_t i = 0; i < invadersBulletCount; i++) {
+    invadersEnemyBulletActive[i] = false;
+  }
+  invadersGameOver = false;
+  invadersWon = false;
+  invadersStarted = true;
+  unsigned long now = millis();
+  invadersLastMove = now;
+  invadersLastAlienMove = now;
+  invadersLastBulletMove = now;
+  invadersLastShot = now;
+  invadersLastEnemyShot = now;
+  resetInvadersWave();
+}
+
+void drawInvader(int x, int y) {
+  display.fillRect(x + 2, y, 4, 2, SSD1306_WHITE);
+  display.fillRect(x, y + 2, 8, 3, SSD1306_WHITE);
+  display.drawPixel(x + 1, y + 5, SSD1306_WHITE);
+  display.drawPixel(x + 6, y + 5, SSD1306_WHITE);
+  display.drawPixel(x + 2, y + 3, SSD1306_BLACK);
+  display.drawPixel(x + 5, y + 3, SSD1306_BLACK);
+}
+
+void drawInvadersGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  if (invadersGameOver) {
+    display.setCursor(28, 4);
+    display.print(invadersWon ? "YOU WIN!" : "GAME OVER");
+    display.setCursor(10, 22);
+    display.print("SCORE:");
+    display.print(invadersScore);
+    display.setCursor(72, 22);
+    display.print("HI:");
+    display.print(invadersHighScore);
+    display.setCursor(2, 53);
+    display.print(leftHandedMode ? "LS=Retry RS=Menu" : "RS=Retry LS=Menu");
+  } else {
+    display.setCursor(2, 1);
+    display.print("S:");
+    display.print(invadersScore);
+    display.setCursor(54, 1);
+    display.print("HI:");
+    display.print(invadersHighScore);
+    display.setCursor(104, 1);
+    display.print("L:");
+    display.print(invadersLives);
+
+    for (uint8_t i = 0; i < invadersCount; i++) {
+      if (invadersAlive[i]) {
+        int x = invadersFormationX + (i % invadersColumns) * 12;
+        int y = invadersFormationY + (i / invadersColumns) * 8;
+        drawInvader(x, y);
+      }
+    }
+
+    if (invadersPlayerBulletActive) {
+      display.drawFastVLine(invadersPlayerBulletX, invadersPlayerBulletY, 4, SSD1306_WHITE);
+    }
+    for (uint8_t i = 0; i < invadersBulletCount; i++) {
+      if (invadersEnemyBulletActive[i]) {
+        display.drawFastVLine(invadersEnemyBulletX[i], invadersEnemyBulletY[i], 3, SSD1306_WHITE);
+      }
+    }
+    display.fillTriangle(invadersPlayerX, 61, invadersPlayerX + 5, 53,
+                         invadersPlayerX + 10, 61, SSD1306_WHITE);
+    display.drawLine(0, 62, 127, 62, SSD1306_WHITE);
+  }
+  display.display();
+}
+
+void InvadersGame() {
+  if (!invadersStarted) {
+    startInvadersGame();
+  }
+
+  if (invadersGameOver) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    if (readButton(singlePlayerSelectPin()) == LOW) {
+      startInvadersGame();
+      delay(200);
+    } else if (readButton(singlePlayerBackPin()) == LOW) {
+      invadersStarted = false;
+      mode = 0;
+      viewingMode = 8;
+      waitForMenuRelease = true;
+      delay(200);
+    }
+    drawInvadersGame();
+    return;
+  }
+
+  if (readButton(singlePlayerBackPin()) == LOW) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    invadersStarted = false;
+    mode = 0;
+    viewingMode = 8;
+    waitForMenuRelease = true;
+    delay(200);
+    return;
+  }
+
+  unsigned long now = millis();
+  bool movingLeft = readSinglePlayerButton(rl, ll);
+  bool movingRight = readSinglePlayerButton(rr, lr);
+  if (now - invadersLastMove >= 45) {
+    invadersLastMove = now;
+    if (movingLeft && invadersPlayerX > 1) {
+      invadersPlayerX -= 2;
+    }
+    if (movingRight && invadersPlayerX < 117) {
+      invadersPlayerX += 2;
+    }
+  }
+
+  if (readButton(singlePlayerSelectPin()) == LOW &&
+      !invadersPlayerBulletActive && now - invadersLastShot >= 250) {
+    invadersPlayerBulletActive = true;
+    invadersPlayerBulletX = invadersPlayerX + 5;
+    invadersPlayerBulletY = 51;
+    invadersLastShot = now;
+  }
+
+  unsigned long alienMoveInterval = 360 - (invadersWave - 1) * 30;
+  if (alienMoveInterval < 90) {
+    alienMoveInterval = 90;
+  }
+  if (now - invadersLastAlienMove >= alienMoveInterval) {
+    invadersLastAlienMove = now;
+    int nextX = invadersFormationX + invadersDirection * 2;
+    if (nextX <= 1 || nextX + invadersFormationWidth >= 127) {
+      invadersDirection = -invadersDirection;
+      invadersFormationY += 3;
+    } else {
+      invadersFormationX = nextX;
+    }
+    if (invadersFormationY + (invadersRows - 1) * 8 + 5 >= 52) {
+      invadersGameOver = true;
+    }
+  }
+
+  if (now - invadersLastBulletMove >= 35) {
+    invadersLastBulletMove = now;
+    if (invadersPlayerBulletActive) {
+      invadersPlayerBulletY -= 3;
+      if (invadersPlayerBulletY < 0) {
+        invadersPlayerBulletActive = false;
+      } else {
+        for (uint8_t i = 0; i < invadersCount; i++) {
+          if (invadersAlive[i]) {
+            int alienX = invadersFormationX + (i % invadersColumns) * 12;
+            int alienY = invadersFormationY + (i / invadersColumns) * 8;
+            if (invadersPlayerBulletX >= alienX && invadersPlayerBulletX < alienX + 8 &&
+                invadersPlayerBulletY <= alienY + 5 && invadersPlayerBulletY + 3 >= alienY) {
+              invadersAlive[i] = false;
+              invadersPlayerBulletActive = false;
+              invadersScore += 10;
+              if (invadersScore > invadersHighScore) {
+                invadersHighScore = invadersScore;
+                highScoresDirty = true;
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    for (uint8_t i = 0; i < invadersBulletCount; i++) {
+      if (invadersEnemyBulletActive[i]) {
+        invadersEnemyBulletY[i] += 2;
+        if (invadersEnemyBulletY[i] >= 63) {
+          invadersEnemyBulletActive[i] = false;
+        } else if (invadersEnemyBulletY[i] + 3 >= 53 &&
+                   invadersEnemyBulletX[i] >= invadersPlayerX &&
+                   invadersEnemyBulletX[i] <= invadersPlayerX + 10) {
+          invadersEnemyBulletActive[i] = false;
+          if (invadersLives > 0) {
+            invadersLives--;
+          }
+          if (invadersLives == 0) {
+            invadersGameOver = true;
+          }
+        }
+      }
+    }
+  }
+
+  int enemyShotInterval = 900 - (invadersWave - 1) * 35;
+  if (enemyShotInterval < 250) {
+    enemyShotInterval = 250;
+  }
+  if (now - invadersLastEnemyShot >= enemyShotInterval) {
+    invadersLastEnemyShot = now;
+    int bulletSlot = -1;
+    for (uint8_t i = 0; i < invadersBulletCount; i++) {
+      if (!invadersEnemyBulletActive[i]) {
+        bulletSlot = i;
+        break;
+      }
+    }
+    if (bulletSlot >= 0) {
+      uint8_t column = random(0, invadersColumns);
+      int firingAlien = -1;
+      for (int row = invadersRows - 1; row >= 0 && firingAlien < 0; row--) {
+        uint8_t index = row * invadersColumns + column;
+        if (invadersAlive[index]) {
+          firingAlien = index;
+        }
+      }
+      if (firingAlien >= 0) {
+        invadersEnemyBulletX[bulletSlot] =
+          invadersFormationX + (firingAlien % invadersColumns) * 12 + 4;
+        invadersEnemyBulletY[bulletSlot] =
+          invadersFormationY + (firingAlien / invadersColumns) * 8 + 6;
+        invadersEnemyBulletActive[bulletSlot] = true;
+      }
+    }
+  }
+
+  bool anyAliensAlive = false;
+  for (uint8_t i = 0; i < invadersCount; i++) {
+    if (invadersAlive[i]) {
+      anyAliensAlive = true;
+      break;
+    }
+  }
+  if (!anyAliensAlive) {
+    invadersWave++;
+    if (invadersWave > 20) {
+      invadersGameOver = true;
+      invadersWon = true;
+    } else {
+      resetInvadersWave();
+    }
+  }
+
+  drawInvadersGame();
+}
+
 // two-player pong--------------------------------
 int pongPaddleY[2] = {24, 24};
 int pongBallX = 64;
@@ -2705,7 +2997,8 @@ const games gameList[] = {
   DuelGame,
   MouseEmulator,
   Settings,
-  SnakeGame
+  SnakeGame,
+  InvadersGame
 };
 
 void setup() {
