@@ -24,6 +24,7 @@ uint32_t dinoHighScore = 0;
 uint32_t snakeHighScore = 0;
 uint32_t invadersHighScore = 0;
 uint32_t simonHighScore = 0;
+uint32_t dropMergeHighScore = 0;
 uint32_t game2048BestScore = 0;
 const uint8_t max2048Saves = 8;
 const uint8_t no2048SaveSlot = 255;
@@ -62,6 +63,7 @@ void loadSettingsFromNVS() {
   snakeHighScore = preferences.getUInt("snakeHigh", 0);
   invadersHighScore = preferences.getUInt("invadersHigh", 0);
   simonHighScore = preferences.getUInt("simonHigh", 0);
+  dropMergeHighScore = preferences.getUInt("dropMergeHigh", 0);
   game2048BestScore = preferences.getUInt("2048BestTile", 0);
   saved2048Count = preferences.getUChar("2048Slots", 0);
   if (saved2048Count > max2048Saves) {
@@ -83,6 +85,7 @@ void saveSettingsToNVS() {
   preferences.putUInt("snakeHigh", snakeHighScore);
   preferences.putUInt("invadersHigh", invadersHighScore);
   preferences.putUInt("simonHigh", simonHighScore);
+  preferences.putUInt("dropMergeHigh", dropMergeHighScore);
   preferences.putUInt("2048BestTile", game2048BestScore);
   preferences.end();
   settingsDirty = false;
@@ -247,6 +250,7 @@ void drawFlappyGameOver() {
 enum MainMenuIndex : uint8_t {
   menuDinoGame,
   menu2048,
+  menuDropMerge,
   menuFlappyBird,
   menuPong,
   menuDuel,
@@ -259,7 +263,7 @@ enum MainMenuIndex : uint8_t {
 const uint8_t settingsMode = menuSettings + 1;
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[10]{ "DinoGame", "2048", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Simon", "Settings" };
+const String viewingModes[11]{ "DinoGame", "2048", "DropMerge", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Simon", "Settings" };
 int viewingMode = 0;
 const String SettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int settingsOption = 0;
@@ -1746,6 +1750,277 @@ void Game2048() {
   game2048RightWasPressed = rightPressed;
   draw2048Board();
 }
+
+const uint8_t dropMergeSize = 4;
+const int dropMergeBoardX = 5;
+const int dropMergeBoardY = 17;
+const int dropMergeCellWidth = 28;
+const int dropMergeCellHeight = 8;
+const int dropMergeGap = 2;
+uint32_t dropMergeBoard[dropMergeSize][dropMergeSize];
+uint32_t dropMergeScore = 0;
+uint32_t dropMergeTile = 2;
+uint8_t dropMergeColumn = 1;
+bool dropMergeStarted = false;
+bool dropMergeGameOver = false;
+bool dropMergeLeftWasPressed = false;
+bool dropMergeRightWasPressed = false;
+bool dropMergeDownWasPressed = false;
+bool dropMergeSelectWasPressed = false;
+
+uint32_t randomDropMergeTile() {
+  return random(0, 10) == 0 ? 4 : 2;
+}
+
+void startDropMergeGame() {
+  for (uint8_t row = 0; row < dropMergeSize; row++) {
+    for (uint8_t column = 0; column < dropMergeSize; column++) {
+      dropMergeBoard[row][column] = 0;
+    }
+  }
+  dropMergeScore = 0;
+  dropMergeTile = randomDropMergeTile();
+  dropMergeColumn = 1;
+  dropMergeGameOver = false;
+  dropMergeStarted = true;
+  dropMergeLeftWasPressed = readSinglePlayerButton(rl, ll);
+  dropMergeRightWasPressed = readSinglePlayerButton(rr, lr);
+  dropMergeDownWasPressed = readSinglePlayerButton(rd, ld);
+  dropMergeSelectWasPressed = readButton(singlePlayerSelectPin()) == LOW;
+}
+
+uint32_t highestDropMergeTile() {
+  uint32_t highestTile = 0;
+  for (uint8_t row = 0; row < dropMergeSize; row++) {
+    for (uint8_t column = 0; column < dropMergeSize; column++) {
+      if (dropMergeBoard[row][column] > highestTile) {
+        highestTile = dropMergeBoard[row][column];
+      }
+    }
+  }
+  return highestTile;
+}
+
+void compactDropMergeBoard(uint8_t &activeRow, uint8_t activeColumn) {
+  for (uint8_t column = 0; column < dropMergeSize; column++) {
+    int8_t writeRow = dropMergeSize - 1;
+    for (int8_t row = dropMergeSize - 1; row >= 0; row--) {
+      if (dropMergeBoard[row][column] == 0) {
+        continue;
+      }
+      if (column == activeColumn && row == activeRow) {
+        activeRow = writeRow;
+      }
+      if (row != writeRow) {
+        dropMergeBoard[writeRow][column] = dropMergeBoard[row][column];
+        dropMergeBoard[row][column] = 0;
+      }
+      writeRow--;
+    }
+  }
+}
+
+void resolveDropMerge(uint8_t row, uint8_t column) {
+  while (true) {
+    int8_t mergeRow = -1;
+    int8_t mergeColumn = -1;
+    uint32_t value = dropMergeBoard[row][column];
+    if (row + 1 < dropMergeSize &&
+        dropMergeBoard[row + 1][column] == value) {
+      mergeRow = row + 1;
+      mergeColumn = column;
+    } else if (column > 0 &&
+               dropMergeBoard[row][column - 1] == value) {
+      mergeRow = row;
+      mergeColumn = column - 1;
+    } else if (column + 1 < dropMergeSize &&
+               dropMergeBoard[row][column + 1] == value) {
+      mergeRow = row;
+      mergeColumn = column + 1;
+    } else if (row > 0 &&
+               dropMergeBoard[row - 1][column] == value) {
+      mergeRow = row - 1;
+      mergeColumn = column;
+    }
+
+    if (mergeRow < 0) {
+      break;
+    }
+
+    if (value > 0xFFFFFFFFUL / 2) {
+      break;
+    }
+    uint32_t mergedValue = value * 2;
+    dropMergeBoard[row][column] = mergedValue;
+    dropMergeBoard[mergeRow][mergeColumn] = 0;
+    compactDropMergeBoard(row, column);
+  }
+}
+
+bool dropMergeHasOpenColumn() {
+  for (uint8_t column = 0; column < dropMergeSize; column++) {
+    if (dropMergeBoard[0][column] == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void dropMergeTileIntoColumn() {
+  int8_t row = dropMergeSize - 1;
+  while (row >= 0 && dropMergeBoard[row][dropMergeColumn] != 0) {
+    row--;
+  }
+  if (row < 0) {
+    if (!dropMergeHasOpenColumn()) {
+      dropMergeGameOver = true;
+    }
+    return;
+  }
+
+  dropMergeBoard[row][dropMergeColumn] = dropMergeTile;
+  resolveDropMerge(row, dropMergeColumn);
+  dropMergeScore = highestDropMergeTile();
+  if (dropMergeScore > dropMergeHighScore) {
+    dropMergeHighScore = dropMergeScore;
+    highScoresDirty = true;
+  }
+  if (!dropMergeHasOpenColumn()) {
+    dropMergeGameOver = true;
+    return;
+  }
+  dropMergeTile = randomDropMergeTile();
+}
+
+void drawDropMergeTile(uint32_t value, int x, int y, bool preview) {
+  if (preview) {
+    display.drawRoundRect(x, y, dropMergeCellWidth, dropMergeCellHeight, 2,
+                         SSD1306_WHITE);
+  } else {
+    display.fillRoundRect(x, y, dropMergeCellWidth, dropMergeCellHeight, 2,
+                          SSD1306_WHITE);
+    display.setTextColor(SSD1306_BLACK);
+  }
+
+  uint16_t textWidth = value < 10 ? 6 : value < 100 ? 12 :
+                       value < 1000 ? 18 : 24;
+  display.setCursor(x + (dropMergeCellWidth - textWidth) / 2, y);
+  if (value < 10000) {
+    display.print(value);
+  } else {
+    display.print(value / 1000);
+    display.print("k");
+  }
+  if (!preview) {
+    display.setTextColor(SSD1306_WHITE);
+  }
+}
+
+void drawDropMergeGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(2, 0);
+  display.print("S:");
+  display.print(dropMergeScore);
+  display.setCursor(72, 0);
+  display.print("HI:");
+  display.print(dropMergeHighScore);
+
+  if (dropMergeGameOver) {
+    display.setCursor(30, 25);
+    display.print("BOARD FULL");
+    display.setCursor(2, 40);
+    display.print("SCORE:");
+    display.print(dropMergeScore);
+    display.setCursor(72, 40);
+    display.print("HI:");
+    display.print(dropMergeHighScore);
+    display.setCursor(2, 56);
+    display.print(leftHandedMode ? "LS=Retry RS=Menu" : "RS=Retry LS=Menu");
+  } else {
+    int previewX = dropMergeBoardX +
+                   dropMergeColumn * (dropMergeCellWidth + dropMergeGap);
+    drawDropMergeTile(dropMergeTile, previewX, 8, true);
+    for (uint8_t row = 0; row < dropMergeSize; row++) {
+      for (uint8_t column = 0; column < dropMergeSize; column++) {
+        int x = dropMergeBoardX +
+                column * (dropMergeCellWidth + dropMergeGap);
+        int y = dropMergeBoardY +
+                row * (dropMergeCellHeight + dropMergeGap);
+        uint32_t value = dropMergeBoard[row][column];
+        if (value == 0) {
+          display.drawRoundRect(x, y, dropMergeCellWidth,
+                               dropMergeCellHeight, 2, SSD1306_WHITE);
+        } else {
+          drawDropMergeTile(value, x, y, false);
+        }
+      }
+    }
+    display.setCursor(2, 56);
+    display.print(leftHandedMode ? "RS=Menu D/LS=Drop" : "LS=Menu D/RS=Drop");
+  }
+  display.display();
+}
+
+void DropMergeGame() {
+  if (!dropMergeStarted) {
+    startDropMergeGame();
+  }
+
+  if (dropMergeGameOver) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    bool selectPressed = readButton(singlePlayerSelectPin()) == LOW;
+    bool selectTapped = selectPressed && !dropMergeSelectWasPressed;
+    dropMergeSelectWasPressed = selectPressed;
+    if (selectTapped) {
+      startDropMergeGame();
+      delay(200);
+    } else if (readButton(singlePlayerBackPin()) == LOW) {
+      dropMergeStarted = false;
+      returnToMainMenu(menuDropMerge);
+      delay(200);
+    }
+    drawDropMergeGame();
+    return;
+  }
+
+  if (readButton(singlePlayerBackPin()) == LOW) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    dropMergeStarted = false;
+    returnToMainMenu(menuDropMerge);
+    delay(200);
+    return;
+  }
+
+  bool leftPressed = readSinglePlayerButton(rl, ll);
+  bool rightPressed = readSinglePlayerButton(rr, lr);
+  bool downPressed = readSinglePlayerButton(rd, ld);
+  bool selectPressed = readButton(singlePlayerSelectPin()) == LOW;
+  bool leftTapped = leftPressed && !dropMergeLeftWasPressed;
+  bool rightTapped = rightPressed && !dropMergeRightWasPressed;
+  bool dropTapped = (downPressed && !dropMergeDownWasPressed) ||
+                    (selectPressed && !dropMergeSelectWasPressed);
+  dropMergeLeftWasPressed = leftPressed;
+  dropMergeRightWasPressed = rightPressed;
+  dropMergeDownWasPressed = downPressed;
+  dropMergeSelectWasPressed = selectPressed;
+
+  if (leftTapped && dropMergeColumn > 0) {
+    dropMergeColumn--;
+  } else if (rightTapped && dropMergeColumn + 1 < dropMergeSize) {
+    dropMergeColumn++;
+  }
+  if (dropTapped) {
+    dropMergeTileIntoColumn();
+  }
+  drawDropMergeGame();
+}
+
 //flappy bird--------------------------------
 
 void FlappyBird() {
@@ -3190,6 +3465,7 @@ void Settings() {
 const games gameList[] = {
   DinoGame,
   Game2048,
+  DropMergeGame,
   FlappyBird,
   PongGame,
   DuelGame,
