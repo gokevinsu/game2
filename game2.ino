@@ -1861,39 +1861,66 @@ void compactDropMergeBoard(uint8_t &activeRow, uint8_t activeColumn) {
 }
 
 void resolveDropMerge(uint8_t row, uint8_t column) {
+  uint8_t activeColumn = column;
   while (true) {
     int8_t mergeRow = -1;
     int8_t mergeColumn = -1;
-    uint32_t value = dropMergeBoard[row][column];
-    if (row + 1 < dropMergeSize &&
-        dropMergeBoard[row + 1][column] == value) {
+    uint32_t value = dropMergeBoard[row][activeColumn];
+    if (value > 0 && row + 1 < dropMergeSize &&
+        dropMergeBoard[row + 1][activeColumn] == value) {
       mergeRow = row + 1;
-      mergeColumn = column;
-    } else if (column > 0 &&
-               dropMergeBoard[row][column - 1] == value) {
+      mergeColumn = activeColumn;
+    } else if (value > 0 && activeColumn > 0 &&
+               dropMergeBoard[row][activeColumn - 1] == value) {
       mergeRow = row;
-      mergeColumn = column - 1;
-    } else if (column + 1 < dropMergeSize &&
-               dropMergeBoard[row][column + 1] == value) {
+      mergeColumn = activeColumn - 1;
+    } else if (value > 0 && activeColumn + 1 < dropMergeSize &&
+               dropMergeBoard[row][activeColumn + 1] == value) {
       mergeRow = row;
-      mergeColumn = column + 1;
-    } else if (row > 0 &&
-               dropMergeBoard[row - 1][column] == value) {
+      mergeColumn = activeColumn + 1;
+    } else if (value > 0 && row > 0 &&
+               dropMergeBoard[row - 1][activeColumn] == value) {
       mergeRow = row - 1;
-      mergeColumn = column;
+      mergeColumn = activeColumn;
     }
 
     if (mergeRow < 0) {
-      break;
+      for (uint8_t scanRow = 0; scanRow < dropMergeSize && mergeRow < 0;
+           scanRow++) {
+        for (uint8_t scanColumn = 0;
+             scanColumn < dropMergeSize && mergeRow < 0; scanColumn++) {
+          value = dropMergeBoard[scanRow][scanColumn];
+          if (value == 0 || value > 0xFFFFFFFFUL / 2) {
+            continue;
+          }
+          if (scanRow + 1 < dropMergeSize &&
+              dropMergeBoard[scanRow + 1][scanColumn] == value) {
+            row = scanRow;
+            activeColumn = scanColumn;
+            mergeRow = scanRow + 1;
+            mergeColumn = scanColumn;
+          } else if (scanColumn + 1 < dropMergeSize &&
+                     dropMergeBoard[scanRow][scanColumn + 1] == value) {
+            row = scanRow;
+            activeColumn = scanColumn;
+            mergeRow = scanRow;
+            mergeColumn = scanColumn + 1;
+          }
+        }
+      }
+      if (mergeRow < 0) {
+        break;
+      }
     }
 
+    value = dropMergeBoard[row][activeColumn];
     if (value > 0xFFFFFFFFUL / 2) {
       break;
     }
     uint32_t mergedValue = value * 2;
-    dropMergeBoard[row][column] = mergedValue;
+    dropMergeBoard[row][activeColumn] = mergedValue;
     dropMergeBoard[mergeRow][mergeColumn] = 0;
-    compactDropMergeBoard(row, column);
+    compactDropMergeBoard(row, activeColumn);
   }
 }
 
