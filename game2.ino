@@ -24,6 +24,7 @@ uint32_t dinoHighScore = 0;
 uint32_t snakeHighScore = 0;
 uint32_t invadersHighScore = 0;
 uint32_t simonHighScore = 0;
+uint32_t pacmanHighScore = 0;
 uint32_t dropMergeHighScore = 0;
 uint32_t sokobanHighLevel = 0;
 uint32_t game2048BestScore = 0;
@@ -72,6 +73,7 @@ void loadSettingsFromNVS() {
   snakeHighScore = preferences.getUInt("snakeHigh", 0);
   invadersHighScore = preferences.getUInt("invadersHigh", 0);
   simonHighScore = preferences.getUInt("simonHigh", 0);
+  pacmanHighScore = preferences.getUInt("pacmanHigh", 0);
   dropMergeHighScore = preferences.getUInt("dropMergeHigh", 0);
   sokobanHighLevel = preferences.getUInt("sokobanHighLevel", 0);
   game2048BestScore = preferences.getUInt("2048BestTile", 0);
@@ -95,6 +97,7 @@ void saveSettingsToNVS() {
   preferences.putUInt("snakeHigh", snakeHighScore);
   preferences.putUInt("invadersHigh", invadersHighScore);
   preferences.putUInt("simonHigh", simonHighScore);
+  preferences.putUInt("pacmanHigh", pacmanHighScore);
   preferences.putUInt("dropMergeHigh", dropMergeHighScore);
   preferences.putUInt("sokobanHighLevel", sokobanHighLevel);
   preferences.putUInt("2048BestTile", game2048BestScore);
@@ -263,6 +266,7 @@ enum MainMenuIndex : uint8_t {
   menu2048,
   menuDropMerge,
   menuSokoban,
+  menuPacman,
   menuFlappyBird,
   menuPong,
   menuDuel,
@@ -275,7 +279,7 @@ enum MainMenuIndex : uint8_t {
 const uint8_t settingsMode = menuSettings + 1;
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[12]{ "DinoGame", "2048", "DropMerge", "Sokoban", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Simon", "Settings" };
+const String viewingModes[13]{ "DinoGame", "2048", "DropMerge", "Sokoban", "Pac-Man", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Simon", "Settings" };
 int viewingMode = 0;
 const String SettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int settingsOption = 0;
@@ -2925,6 +2929,366 @@ void SokobanGame() {
   drawSokobanGame();
 }
 
+const uint8_t pacmanWidth = 32;
+const uint8_t pacmanHeight = 12;
+const uint8_t pacmanCellSize = 8;
+const uint8_t pacmanBoardY = 8;
+const uint8_t pacmanViewWidth = 128 / pacmanCellSize;
+const uint8_t pacmanViewHeight = (56 - pacmanBoardY) / pacmanCellSize;
+const uint8_t pacmanGhostCount = 2;
+const unsigned long pacmanMoveInterval = 135;
+const unsigned long pacmanGhostMoveInterval = 420;
+const unsigned long pacmanPowerDuration = 5000;
+const char *const pacmanMaze[pacmanHeight] = {
+  "################################",
+  "#P..........................#..#",
+  "#...#####...#######.........#..#",
+  "#o..#..........#.......######.o#",
+  "#...#..........#...............#",
+  "#..............#...............#",
+  "#...#######.....#..............#",
+  "#....#....#.....#......######..#",
+  "#....#....#..#######...#.......#",
+  "#o#######..............#......o#",
+  "#..............................#",
+  "################################"
+};
+struct PacmanGhost {
+  uint8_t x;
+  uint8_t y;
+  uint8_t homeX;
+  uint8_t homeY;
+};
+bool pacmanDots[pacmanHeight][pacmanWidth];
+bool pacmanPowerDots[pacmanHeight][pacmanWidth];
+PacmanGhost pacmanGhosts[pacmanGhostCount];
+uint8_t pacmanX = 1;
+uint8_t pacmanY = 1;
+uint8_t pacmanDirection = 0;
+uint8_t pacmanNextDirection = 0;
+uint8_t pacmanLives = 3;
+uint16_t pacmanPelletsRemaining = 0;
+uint32_t pacmanScore = 0;
+unsigned long pacmanLastMove = 0;
+unsigned long pacmanLastGhostMove = 0;
+unsigned long pacmanPowerUntil = 0;
+unsigned long pacmanInvulnerableUntil = 0;
+bool pacmanStarted = false;
+bool pacmanGameOver = false;
+bool pacmanWon = false;
+
+const int8_t pacmanDirectionX[4] = { 1, 0, -1, 0 };
+const int8_t pacmanDirectionY[4] = { 0, 1, 0, -1 };
+
+bool pacmanIsWall(int x, int y) {
+  return x < 0 || x >= pacmanWidth || y < 0 || y >= pacmanHeight ||
+         pacmanMaze[y][x] == '#';
+}
+
+void startPacmanGame() {
+  pacmanScore = 0;
+  pacmanLives = 3;
+  pacmanPelletsRemaining = 0;
+  pacmanX = 1;
+  pacmanY = 1;
+  pacmanDirection = 0;
+  pacmanNextDirection = 0;
+  pacmanPowerUntil = 0;
+  pacmanInvulnerableUntil = 0;
+  pacmanGameOver = false;
+  pacmanWon = false;
+  pacmanStarted = true;
+  for (uint8_t y = 0; y < pacmanHeight; y++) {
+    for (uint8_t x = 0; x < pacmanWidth; x++) {
+      char cell = pacmanMaze[y][x];
+      pacmanDots[y][x] = cell == '.' || cell == 'o';
+      pacmanPowerDots[y][x] = cell == 'o';
+      if (pacmanDots[y][x]) {
+        pacmanPelletsRemaining++;
+      }
+    }
+  }
+  pacmanGhosts[0] = { 30, 1, 30, 1 };
+  pacmanGhosts[1] = { 30, 10, 30, 10 };
+  pacmanLastMove = millis();
+  pacmanLastGhostMove = pacmanLastMove;
+}
+
+void updatePacmanHighScore() {
+  if (pacmanScore > pacmanHighScore) {
+    pacmanHighScore = pacmanScore;
+    highScoresDirty = true;
+  }
+}
+
+void consumePacmanPellet(unsigned long now) {
+  if (!pacmanDots[pacmanY][pacmanX]) {
+    return;
+  }
+  bool powerPellet = pacmanPowerDots[pacmanY][pacmanX];
+  pacmanDots[pacmanY][pacmanX] = false;
+  pacmanPelletsRemaining--;
+  pacmanScore += powerPellet ? 50 : 10;
+  pacmanPowerDots[pacmanY][pacmanX] = false;
+  if (powerPellet) {
+    pacmanPowerUntil = now + pacmanPowerDuration;
+  }
+  if (pacmanScore > pacmanHighScore) {
+    updatePacmanHighScore();
+  }
+  if (pacmanPelletsRemaining == 0) {
+    pacmanWon = true;
+    pacmanGameOver = true;
+  }
+}
+
+void drawPacmanGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 0);
+  display.print("S:");
+  display.print(pacmanScore);
+  display.setCursor(58, 0);
+  display.print("L:");
+  display.print(pacmanLives);
+  display.setCursor(82, 0);
+  display.print("HI:");
+  display.print(pacmanHighScore);
+
+  int cameraX = (int)pacmanX - pacmanViewWidth / 2;
+  int cameraY = (int)pacmanY - pacmanViewHeight / 2;
+  for (uint8_t screenY = 0; screenY < pacmanViewHeight; screenY++) {
+    for (uint8_t screenX = 0; screenX < pacmanViewWidth; screenX++) {
+      int mapX = cameraX + screenX;
+      int mapY = cameraY + screenY;
+      int pixelX = screenX * pacmanCellSize;
+      int pixelY = pacmanBoardY + screenY * pacmanCellSize;
+      if (pacmanIsWall(mapX, mapY)) {
+        if (!pacmanIsWall(mapX, mapY - 1)) {
+          display.drawFastHLine(pixelX, pixelY, pacmanCellSize, SSD1306_WHITE);
+        }
+        if (!pacmanIsWall(mapX, mapY + 1)) {
+          display.drawFastHLine(pixelX, pixelY + pacmanCellSize - 1,
+                                pacmanCellSize, SSD1306_WHITE);
+        }
+        if (!pacmanIsWall(mapX - 1, mapY)) {
+          display.drawFastVLine(pixelX, pixelY, pacmanCellSize, SSD1306_WHITE);
+        }
+        if (!pacmanIsWall(mapX + 1, mapY)) {
+          display.drawFastVLine(pixelX + pacmanCellSize - 1, pixelY,
+                                pacmanCellSize, SSD1306_WHITE);
+        }
+      } else if (pacmanDots[mapY][mapX]) {
+        display.fillCircle(pixelX + 4, pixelY + 4,
+                           pacmanPowerDots[mapY][mapX] ? 2 : 1,
+                           SSD1306_WHITE);
+      }
+    }
+  }
+
+  bool scared = millis() < pacmanPowerUntil;
+  for (uint8_t i = 0; i < pacmanGhostCount; i++) {
+    int ghostScreenX = pacmanGhosts[i].x - cameraX;
+    int ghostScreenY = pacmanGhosts[i].y - cameraY;
+    if (ghostScreenX < 0 || ghostScreenX >= pacmanViewWidth ||
+        ghostScreenY < 0 || ghostScreenY >= pacmanViewHeight) {
+      continue;
+    }
+    int ghostX = ghostScreenX * pacmanCellSize;
+    int ghostY = pacmanBoardY + ghostScreenY * pacmanCellSize;
+    if (scared) {
+      display.drawRoundRect(ghostX + 1, ghostY + 1, 6, 6, 2, SSD1306_WHITE);
+      display.drawPixel(ghostX + 3, ghostY + 3, SSD1306_WHITE);
+      display.drawPixel(ghostX + 5, ghostY + 3, SSD1306_WHITE);
+    } else {
+      display.fillRoundRect(ghostX + 1, ghostY + 1, 6, 6, 2, SSD1306_WHITE);
+      display.drawPixel(ghostX + 3, ghostY + 3, SSD1306_BLACK);
+      display.drawPixel(ghostX + 5, ghostY + 3, SSD1306_BLACK);
+    }
+  }
+
+  int playerX = pacmanViewWidth / 2 * pacmanCellSize + 4;
+  int playerY = pacmanBoardY + pacmanViewHeight / 2 * pacmanCellSize + 4;
+  display.fillCircle(playerX, playerY, 3, SSD1306_WHITE);
+  if (pacmanDirection == 0) {
+    display.fillTriangle(playerX, playerY, playerX + 4, playerY - 2,
+                         playerX + 4, playerY + 2, SSD1306_BLACK);
+  } else if (pacmanDirection == 1) {
+    display.fillTriangle(playerX, playerY, playerX - 2, playerY + 4,
+                         playerX + 2, playerY + 4, SSD1306_BLACK);
+  } else if (pacmanDirection == 2) {
+    display.fillTriangle(playerX, playerY, playerX - 4, playerY - 2,
+                         playerX - 4, playerY + 2, SSD1306_BLACK);
+  } else {
+    display.fillTriangle(playerX, playerY, playerX - 2, playerY - 4,
+                         playerX + 2, playerY - 4, SSD1306_BLACK);
+  }
+
+  display.setCursor(2, 56);
+  display.print(leftHandedMode ? "RS=Menu D-pad=Move" :
+                                 "LS=Menu D-pad=Move");
+  if (pacmanGameOver) {
+    display.fillRect(8, 23, 112, 20, SSD1306_BLACK);
+    display.drawRect(8, 23, 112, 20, SSD1306_WHITE);
+    display.setCursor(pacmanWon ? 47 : 40, 26);
+    display.print(pacmanWon ? "YOU WIN!" : "GAME OVER");
+    display.setCursor(16, 35);
+    display.print(leftHandedMode ? "LS=Retry RS=Menu" :
+                                   "RS=Retry LS=Menu");
+  }
+  display.display();
+}
+
+uint8_t pacmanPathDirection(uint8_t ghostX, uint8_t ghostY) {
+  int8_t firstDirection[pacmanHeight][pacmanWidth];
+  uint8_t queueX[pacmanWidth * pacmanHeight];
+  uint8_t queueY[pacmanWidth * pacmanHeight];
+  for (uint8_t y = 0; y < pacmanHeight; y++) {
+    for (uint8_t x = 0; x < pacmanWidth; x++) {
+      firstDirection[y][x] = -1;
+    }
+  }
+
+  uint16_t readIndex = 0;
+  uint16_t writeIndex = 0;
+  queueX[writeIndex] = ghostX;
+  queueY[writeIndex++] = ghostY;
+  firstDirection[ghostY][ghostX] = 4;
+  while (readIndex < writeIndex) {
+    uint8_t x = queueX[readIndex];
+    uint8_t y = queueY[readIndex++];
+    for (uint8_t direction = 0; direction < 4; direction++) {
+      int nextX = x + pacmanDirectionX[direction];
+      int nextY = y + pacmanDirectionY[direction];
+      if (pacmanIsWall(nextX, nextY) ||
+          firstDirection[nextY][nextX] >= 0) {
+        continue;
+      }
+      firstDirection[nextY][nextX] = firstDirection[y][x] == 4
+        ? direction
+        : firstDirection[y][x];
+      if (nextX == pacmanX && nextY == pacmanY) {
+        return firstDirection[nextY][nextX];
+      }
+      queueX[writeIndex] = nextX;
+      queueY[writeIndex++] = nextY;
+    }
+  }
+  return 4;
+}
+
+void checkPacmanCollisions(unsigned long now) {
+  for (uint8_t i = 0; i < pacmanGhostCount; i++) {
+    if (pacmanX != pacmanGhosts[i].x || pacmanY != pacmanGhosts[i].y ||
+        now < pacmanInvulnerableUntil) {
+      continue;
+    }
+    if (now < pacmanPowerUntil) {
+      pacmanScore += 200;
+      updatePacmanHighScore();
+      pacmanGhosts[i].x = pacmanGhosts[i].homeX;
+      pacmanGhosts[i].y = pacmanGhosts[i].homeY;
+      continue;
+    }
+    if (pacmanLives > 0) {
+      pacmanLives--;
+    }
+    if (pacmanLives == 0) {
+      pacmanGameOver = true;
+      return;
+    }
+    pacmanX = 1;
+    pacmanY = 1;
+    pacmanDirection = 0;
+    pacmanNextDirection = 0;
+    for (uint8_t ghost = 0; ghost < pacmanGhostCount; ghost++) {
+      pacmanGhosts[ghost].x = pacmanGhosts[ghost].homeX;
+      pacmanGhosts[ghost].y = pacmanGhosts[ghost].homeY;
+    }
+    pacmanInvulnerableUntil = now + 1200;
+    return;
+  }
+}
+
+void PacmanGame() {
+  if (!pacmanStarted) {
+    startPacmanGame();
+  }
+
+  if (pacmanGameOver) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    drawPacmanGame();
+    if (readButton(singlePlayerSelectPin()) == LOW) {
+      startPacmanGame();
+      delay(200);
+    } else if (readButton(singlePlayerBackPin()) == LOW) {
+      pacmanStarted = false;
+      returnToMainMenu(menuPacman);
+      delay(200);
+    }
+    return;
+  }
+
+  if (readButton(singlePlayerBackPin()) == LOW) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    pacmanStarted = false;
+    returnToMainMenu(menuPacman);
+    delay(200);
+    return;
+  }
+
+  if (readSinglePlayerButton(ru, lu)) {
+    pacmanNextDirection = 3;
+  } else if (readSinglePlayerButton(rd, ld)) {
+    pacmanNextDirection = 1;
+  } else if (readSinglePlayerButton(rl, ll)) {
+    pacmanNextDirection = 2;
+  } else if (readSinglePlayerButton(rr, lr)) {
+    pacmanNextDirection = 0;
+  }
+
+  unsigned long now = millis();
+  if (now - pacmanLastMove >= pacmanMoveInterval) {
+    pacmanLastMove = now;
+    int nextX = pacmanX + pacmanDirectionX[pacmanNextDirection];
+    int nextY = pacmanY + pacmanDirectionY[pacmanNextDirection];
+    if (!pacmanIsWall(nextX, nextY)) {
+      pacmanX = nextX;
+      pacmanY = nextY;
+      pacmanDirection = pacmanNextDirection;
+    } else {
+      nextX = pacmanX + pacmanDirectionX[pacmanDirection];
+      nextY = pacmanY + pacmanDirectionY[pacmanDirection];
+      if (!pacmanIsWall(nextX, nextY)) {
+        pacmanX = nextX;
+        pacmanY = nextY;
+      }
+    }
+    consumePacmanPellet(now);
+    checkPacmanCollisions(now);
+  }
+
+  if (!pacmanGameOver && now - pacmanLastGhostMove >= pacmanGhostMoveInterval) {
+    pacmanLastGhostMove = now;
+    for (uint8_t i = 0; i < pacmanGhostCount; i++) {
+      uint8_t direction =
+        pacmanPathDirection(pacmanGhosts[i].x, pacmanGhosts[i].y);
+      if (direction < 4) {
+        pacmanGhosts[i].x += pacmanDirectionX[direction];
+        pacmanGhosts[i].y += pacmanDirectionY[direction];
+      }
+    }
+    checkPacmanCollisions(now);
+  }
+
+  drawPacmanGame();
+}
+
 //flappy bird--------------------------------
 
 void FlappyBird() {
@@ -4371,6 +4735,7 @@ const games gameList[] = {
   Game2048,
   DropMergeGame,
   SokobanGame,
+  PacmanGame,
   FlappyBird,
   PongGame,
   DuelGame,
