@@ -23,6 +23,7 @@ uint32_t flappyHighScore = 0;
 uint32_t dinoHighScore = 0;
 uint32_t snakeHighScore = 0;
 uint32_t invadersHighScore = 0;
+uint32_t asteroidsHighScore = 0;
 uint32_t simonHighScore = 0;
 uint32_t pacmanHighScore = 0;
 uint32_t dropMergeHighScore = 0;
@@ -72,6 +73,7 @@ void loadSettingsFromNVS() {
   }
   snakeHighScore = preferences.getUInt("snakeHigh", 0);
   invadersHighScore = preferences.getUInt("invadersHigh", 0);
+  asteroidsHighScore = preferences.getUInt("asteroidsHigh", 0);
   simonHighScore = preferences.getUInt("simonHigh", 0);
   pacmanHighScore = preferences.getUInt("pacmanHigh", 0);
   dropMergeHighScore = preferences.getUInt("dropMergeHigh", 0);
@@ -96,6 +98,7 @@ void saveSettingsToNVS() {
   preferences.putUInt("dinoHigh", dinoHighScore);
   preferences.putUInt("snakeHigh", snakeHighScore);
   preferences.putUInt("invadersHigh", invadersHighScore);
+  preferences.putUInt("asteroidsHigh", asteroidsHighScore);
   preferences.putUInt("simonHigh", simonHighScore);
   preferences.putUInt("pacmanHigh", pacmanHighScore);
   preferences.putUInt("dropMergeHigh", dropMergeHighScore);
@@ -273,13 +276,14 @@ enum MainMenuIndex : uint8_t {
   menuMouse,
   menuSnake,
   menuInvaders,
+  menuAsteroids,
   menuSimon,
   menuSettings
 };
 const uint8_t settingsMode = menuSettings + 1;
 int mode = 0;
 bool waitForMenuRelease = false;
-const String viewingModes[13]{ "DinoGame", "2048", "DropMerge", "Sokoban", "Pac-Man", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Simon", "Settings" };
+const String viewingModes[14]{ "DinoGame", "2048", "DropMerge", "Sokoban", "Pac-Man", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Asteroids", "Simon", "Settings" };
 int viewingMode = 0;
 const String SettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
 int settingsOption = 0;
@@ -3548,6 +3552,566 @@ void SnakeGame() {
   drawSnakeGame();
 }
 
+const uint8_t asteroidsMaxCount = 3;
+const uint8_t asteroidsMaxBullets = 6;
+struct AsteroidsObject {
+  float x;
+  float y;
+  float vx;
+  float vy;
+  float radius;
+  float angle;
+  float spin;
+  uint8_t size;
+  uint8_t shapeSeed;
+  bool active;
+};
+struct AsteroidsBullet {
+  float x;
+  float y;
+  float vx;
+  float vy;
+  bool active;
+};
+
+AsteroidsObject asteroidsObjects[asteroidsMaxCount];
+AsteroidsBullet asteroidsBullets[asteroidsMaxBullets];
+float asteroidsShipX = 64.0f;
+float asteroidsShipY = 32.0f;
+float asteroidsShipVx = 0.0f;
+float asteroidsShipVy = 0.0f;
+float asteroidsShipAngle = -PI / 2.0f;
+uint32_t asteroidsScore = 0;
+uint8_t asteroidsLives = 3;
+uint8_t asteroidsWave = 1;
+bool asteroidsStarted = false;
+bool asteroidsGameOver = false;
+bool asteroidsShipActive = true;
+bool asteroidsThrusting = false;
+bool asteroidsShootWasPressed = false;
+bool asteroidsExplosionActive = false;
+float asteroidsExplosionX = 64.0f;
+float asteroidsExplosionY = 36.0f;
+unsigned long asteroidsExplosionStartedAt = 0;
+unsigned long asteroidsLastFrame = 0;
+unsigned long asteroidsLastShot = 0;
+unsigned long asteroidsInvulnerableUntil = 0;
+unsigned long asteroidsRespawnAt = 0;
+unsigned long asteroidsLastHyperspace = 0;
+
+void wrapAsteroidsObject(float &x, float &y) {
+  if (x < 0.0f) x += 128.0f;
+  if (x >= 128.0f) x -= 128.0f;
+  if (y < 8.0f) y += 56.0f;
+  if (y >= 64.0f) y -= 56.0f;
+}
+
+void spawnAsteroid(int index, float x, float y, uint8_t size) {
+  float heading = random(0, 628) / 100.0f;
+  float speed = size == 2 ? random(10, 20) : random(15, 26);
+  asteroidsObjects[index].x = x;
+  asteroidsObjects[index].y = y;
+  asteroidsObjects[index].vx = cos(heading) * speed / 35.0f;
+  asteroidsObjects[index].vy = sin(heading) * speed / 35.0f;
+  asteroidsObjects[index].radius = size == 2 ? 4.5f : 3.0f;
+  asteroidsObjects[index].angle = random(0, 628) / 100.0f;
+  asteroidsObjects[index].spin = (random(0, 2) ? 0.025f : -0.025f);
+  asteroidsObjects[index].size = size;
+  asteroidsObjects[index].shapeSeed = random(0, 256);
+  asteroidsObjects[index].active = true;
+}
+
+void spawnSideAsteroid(int index, bool fromLeft) {
+  asteroidsObjects[index].x = fromLeft ? 3.0f : 124.0f;
+  asteroidsObjects[index].y = random(12, 60);
+  asteroidsObjects[index].vx = fromLeft ? random(15, 25) / 35.0f
+                                       : -random(15, 25) / 35.0f;
+  asteroidsObjects[index].vy = (random(0, 2) ? 1.0f : -1.0f) *
+                               random(6, 12) / 35.0f;
+  asteroidsObjects[index].radius = 2.0f;
+  asteroidsObjects[index].angle = random(0, 628) / 100.0f;
+  asteroidsObjects[index].spin = (random(0, 2) ? 0.035f : -0.035f);
+  asteroidsObjects[index].size = 0;
+  asteroidsObjects[index].shapeSeed = random(0, 256);
+  asteroidsObjects[index].active = true;
+}
+
+void respawnAsteroidsShip() {
+  asteroidsShipX = 64.0f;
+  asteroidsShipY = 36.0f;
+  asteroidsShipVx = 0.0f;
+  asteroidsShipVy = 0.0f;
+  asteroidsShipAngle = -PI / 2.0f;
+  asteroidsShipActive = true;
+  asteroidsInvulnerableUntil = millis() + 1800;
+}
+
+void startAsteroidsWave() {
+  for (uint8_t i = 0; i < asteroidsMaxCount; i++) {
+    asteroidsObjects[i].active = false;
+  }
+  uint8_t count = asteroidsWave + 1;
+  if (count > asteroidsMaxCount - 2) count = asteroidsMaxCount - 2;
+  for (uint8_t i = 0; i < count; i++) {
+    float x;
+    float y;
+    do {
+      x = random(8, 120);
+      y = random(10, 62);
+    } while (abs(x - 64.0f) < 28.0f && abs(y - 36.0f) < 22.0f);
+    spawnAsteroid(i, x, y, 2);
+  }
+  spawnSideAsteroid(count, true);
+  if (count + 1 < asteroidsMaxCount) {
+    spawnSideAsteroid(count + 1, false);
+  }
+}
+
+void startAsteroidsGame() {
+  asteroidsScore = 0;
+  asteroidsLives = 3;
+  asteroidsWave = 1;
+  asteroidsGameOver = false;
+  asteroidsStarted = true;
+  asteroidsShootWasPressed = readButton(singlePlayerSelectPin()) == LOW;
+  asteroidsExplosionActive = false;
+  for (uint8_t i = 0; i < asteroidsMaxBullets; i++) {
+    asteroidsBullets[i].active = false;
+  }
+  respawnAsteroidsShip();
+  startAsteroidsWave();
+  asteroidsLastFrame = millis();
+  asteroidsLastShot = millis();
+  asteroidsLastHyperspace = millis();
+}
+
+void drawAsteroid(float asteroidX, float asteroidY, float asteroidRadius,
+                  float asteroidAngle, uint8_t asteroidShapeSeed) {
+  int previousX = 0;
+  int previousY = 0;
+  for (uint8_t i = 0; i <= 8; i++) {
+    uint8_t point = i % 8;
+    float theta = asteroidAngle + point * 2.0f * PI / 8.0f;
+    int variation = ((asteroidShapeSeed + point * 37) % 3) - 1;
+    float r = asteroidRadius + variation;
+    int px = (int)(asteroidX + cos(theta) * r);
+    int py = (int)(asteroidY + sin(theta) * r);
+    if (i > 0) {
+      display.drawLine(previousX, previousY, px, py, SSD1306_WHITE);
+    }
+    previousX = px;
+    previousY = py;
+  }
+}
+
+const uint8_t asteroidsExplosionSmall[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x01, 0x80, 0x01, 0x90,
+  0x07, 0xE0, 0x1F, 0xF8, 0x1F, 0xF8, 0x07, 0xE0,
+  0x01, 0x80, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00
+};
+const uint8_t asteroidsExplosionSmallMedium[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x18, 0x00, 0x00, 0x3C, 0x00, 0x00,
+  0x3D, 0xC0, 0x01, 0xFF, 0x80, 0x00, 0xFF, 0x00,
+  0x0F, 0xFF, 0xF0, 0x0F, 0xFF, 0xF0, 0x00, 0xFF,
+  0x00, 0x01, 0xFF, 0x80, 0x00, 0x3C, 0x80, 0x00,
+  0x3C, 0x00, 0x00, 0x18, 0x00, 0x00, 0x18, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+const uint8_t asteroidsExplosionMedium[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x80, 0x00,
+  0x00, 0x01, 0x80, 0x00, 0x00, 0x03, 0xC0, 0x00,
+  0x00, 0x03, 0xC0, 0x00, 0x00, 0x63, 0xCE, 0x00,
+  0x00, 0x3F, 0xFE, 0x00, 0x00, 0x3F, 0xFC, 0x00,
+  0x00, 0xFF, 0xFF, 0x00, 0x07, 0xFF, 0xFF, 0xE0,
+  0x07, 0xFF, 0xFF, 0xE0, 0x00, 0xFF, 0xFF, 0x00,
+  0x00, 0x3F, 0xFC, 0x00, 0x00, 0x3F, 0xFE, 0x00,
+  0x00, 0x07, 0xEE, 0x00, 0x00, 0x07, 0xE0, 0x00,
+  0x00, 0x03, 0xC0, 0x00, 0x00, 0x03, 0xC0, 0x00,
+  0x00, 0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+const uint8_t asteroidsExplosionLargeMedium[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00,
+  0x00, 0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00,
+  0x3C, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00,
+  0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x0E, 0x7E,
+  0x78, 0x00, 0x00, 0x0F, 0xFF, 0xF8, 0x00, 0x00,
+  0x0F, 0xFF, 0xF0, 0x00, 0x00, 0x07, 0xFF, 0xE0,
+  0x00, 0x00, 0x7F, 0xFF, 0xFF, 0x00, 0x03, 0xFF,
+  0xFF, 0xFF, 0xC0, 0x03, 0xFF, 0xFF, 0xFF, 0xC0,
+  0x00, 0x7F, 0xFF, 0xFF, 0x00, 0x00, 0x07, 0xFF,
+  0xE0, 0x00, 0x00, 0x07, 0xFF, 0xF0, 0x00, 0x00,
+  0x0F, 0xFF, 0xF0, 0x00, 0x00, 0x08, 0x7E, 0x78,
+  0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00,
+  0x7E, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00, 0x00,
+  0x00, 0x00, 0x3C, 0x00, 0x00, 0x00, 0x00, 0x18,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+const uint8_t asteroidsExplosionLarge[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0F, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x1F, 0x80, 0x00, 0x00,
+  0x00, 0x00, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00,
+  0x1F, 0x87, 0x00, 0x00, 0x00, 0x07, 0x9F, 0xBF,
+  0x00, 0x00, 0x00, 0x07, 0xFF, 0xFE, 0x00, 0x00,
+  0x00, 0x03, 0xFF, 0xFE, 0x00, 0x00, 0x00, 0x03,
+  0xFF, 0xF8, 0x00, 0x00, 0x00, 0x7F, 0xFF, 0xFF,
+  0xE0, 0x00, 0x01, 0xFF, 0xFF, 0xFF, 0xFC, 0x00,
+  0x01, 0xFF, 0xFF, 0xFF, 0xFC, 0x00, 0x00, 0x7F,
+  0xFF, 0xFF, 0xE0, 0x00, 0x00, 0x01, 0xFF, 0xFC,
+  0x00, 0x00, 0x00, 0x03, 0xFF, 0xFC, 0x00, 0x00,
+  0x00, 0x03, 0xFF, 0xFE, 0x00, 0x00, 0x00, 0x07,
+  0x9F, 0x9E, 0x00, 0x00, 0x00, 0x00, 0x3F, 0xC1,
+  0x00, 0x00, 0x00, 0x00, 0x3F, 0xC0, 0x00, 0x00,
+  0x00, 0x00, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00,
+  0x1F, 0x80, 0x00, 0x00, 0x00, 0x00, 0x0F, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+const uint8_t asteroidsExplosionFinal[] PROGMEM = {
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x01, 0x80, 0x00, 0x00, 0x00, 0x00, 0x03, 0xC0,
+  0x00, 0x00, 0x00, 0x00, 0x07, 0xE0, 0x00, 0x00,
+  0x00, 0x00, 0x07, 0xE0, 0x00, 0x00, 0x00, 0x00,
+  0x07, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x0F, 0xF0,
+  0x60, 0x00, 0x00, 0x03, 0xCF, 0xF7, 0xE0, 0x00,
+  0x00, 0x03, 0xFF, 0xEF, 0xC0, 0x00, 0x00, 0x01,
+  0xFF, 0xFF, 0xC0, 0x00, 0x00, 0x01, 0xFF, 0xFF,
+  0x80, 0x00, 0x00, 0x06, 0xFF, 0xFF, 0x40, 0x00,
+  0x00, 0x3F, 0xFF, 0xFF, 0xFE, 0x00, 0x01, 0xFF,
+  0xFF, 0xFF, 0xFF, 0xC0, 0x01, 0xFF, 0xFF, 0xFF,
+  0xFF, 0xC0, 0x00, 0x3F, 0xFF, 0xFF, 0xFE, 0x00,
+  0x00, 0x06, 0xFF, 0xFF, 0x40, 0x00, 0x00, 0x00,
+  0xFF, 0xFF, 0x80, 0x00, 0x00, 0x01, 0xFF, 0xFF,
+  0xC0, 0x00, 0x00, 0x01, 0xF7, 0xEF, 0xC0, 0x00,
+  0x00, 0x01, 0x0F, 0xF3, 0xC0, 0x00, 0x00, 0x00,
+  0x0F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x0F, 0xF0,
+  0x00, 0x00, 0x00, 0x00, 0x0F, 0xF0, 0x00, 0x00,
+  0x00, 0x00, 0x07, 0xE0, 0x00, 0x00, 0x00, 0x00,
+  0x03, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x03, 0xC0,
+  0x00, 0x00, 0x00, 0x00, 0x01, 0x80, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+void drawAsteroidsGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  if (asteroidsGameOver) {
+    display.setCursor(28, 4);
+    display.print("GAME OVER");
+    display.setCursor(10, 20);
+    display.print("SCORE:");
+    display.print(asteroidsScore);
+    display.setCursor(72, 20);
+    display.print("HI:");
+    display.print(asteroidsHighScore);
+    display.setCursor(2, 53);
+    display.print(leftHandedMode ? "LS=Retry RS=Menu" : "RS=Retry LS=Menu");
+  } else {
+    display.setCursor(2, 0);
+    display.print("S:");
+    display.print(asteroidsScore);
+    display.setCursor(70, 0);
+    display.print("L:");
+    display.print(asteroidsLives);
+    display.setCursor(96, 0);
+    display.print("W:");
+    display.print(asteroidsWave);
+
+    for (uint8_t i = 0; i < asteroidsMaxCount; i++) {
+      if (asteroidsObjects[i].active) {
+        drawAsteroid(asteroidsObjects[i].x, asteroidsObjects[i].y,
+                     asteroidsObjects[i].radius, asteroidsObjects[i].angle,
+                     asteroidsObjects[i].shapeSeed);
+      }
+    }
+    for (uint8_t i = 0; i < asteroidsMaxBullets; i++) {
+      if (asteroidsBullets[i].active) {
+        display.drawPixel((int)asteroidsBullets[i].x, (int)asteroidsBullets[i].y, SSD1306_WHITE);
+      }
+    }
+
+    if (asteroidsShipActive && millis() >= asteroidsInvulnerableUntil ||
+        asteroidsShipActive && (millis() / 100) % 2 == 0) {
+      float noseX = asteroidsShipX + cos(asteroidsShipAngle) * 3.5f;
+      float noseY = asteroidsShipY + sin(asteroidsShipAngle) * 3.5f;
+      float leftX = asteroidsShipX + cos(asteroidsShipAngle + 2.55f) * 3.5f;
+      float leftY = asteroidsShipY + sin(asteroidsShipAngle + 2.55f) * 3.5f;
+      float rightX = asteroidsShipX + cos(asteroidsShipAngle - 2.55f) * 3.5f;
+      float rightY = asteroidsShipY + sin(asteroidsShipAngle - 2.55f) * 3.5f;
+      display.drawTriangle((int)noseX, (int)noseY, (int)leftX, (int)leftY,
+                           (int)rightX, (int)rightY, SSD1306_WHITE);
+      if (asteroidsThrusting) {
+        display.drawPixel((int)(asteroidsShipX - cos(asteroidsShipAngle) * 4),
+                          (int)(asteroidsShipY - sin(asteroidsShipAngle) * 4),
+                          SSD1306_WHITE);
+      }
+    }
+  }
+  if (asteroidsExplosionActive) {
+    unsigned long elapsed = millis() - asteroidsExplosionStartedAt;
+    if (elapsed < 840) {
+      const uint8_t *bitmap;
+      uint8_t width;
+      uint8_t height;
+      if (elapsed < 140) {
+        bitmap = asteroidsExplosionSmall;
+        width = 16;
+        height = 12;
+      } else if (elapsed < 280) {
+        bitmap = asteroidsExplosionSmallMedium;
+        width = 24;
+        height = 18;
+      } else if (elapsed < 420) {
+        bitmap = asteroidsExplosionMedium;
+        width = 32;
+        height = 24;
+      } else if (elapsed < 560) {
+        bitmap = asteroidsExplosionLargeMedium;
+        width = 40;
+        height = 30;
+      } else if (elapsed < 700) {
+        bitmap = asteroidsExplosionLarge;
+        width = 44;
+        height = 32;
+      } else {
+        bitmap = asteroidsExplosionFinal;
+        width = 48;
+        height = 36;
+      }
+      display.drawBitmap((int)asteroidsExplosionX - width / 2,
+                         (int)asteroidsExplosionY - height / 2,
+                         bitmap, width, height, SSD1306_WHITE);
+    } else if (elapsed < 1000) {
+      display.fillScreen(SSD1306_WHITE);
+    } else {
+      asteroidsExplosionActive = false;
+    }
+  }
+  display.display();
+}
+
+void AsteroidsGame() {
+  if (!asteroidsStarted) {
+    startAsteroidsGame();
+  }
+
+  if (asteroidsGameOver) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    if (readButton(singlePlayerSelectPin()) == LOW) {
+      startAsteroidsGame();
+      delay(200);
+    } else if (readButton(singlePlayerBackPin()) == LOW) {
+      asteroidsStarted = false;
+      returnToMainMenu(menuAsteroids);
+      delay(200);
+    }
+    drawAsteroidsGame();
+    return;
+  }
+
+  if (readButton(singlePlayerBackPin()) == LOW) {
+    if (highScoresDirty) {
+      saveSettingsToNVS();
+    }
+    asteroidsStarted = false;
+    returnToMainMenu(menuAsteroids);
+    delay(200);
+    return;
+  }
+
+  unsigned long now = millis();
+  bool rotatingLeft = readSinglePlayerButton(rl, ll);
+  bool rotatingRight = readSinglePlayerButton(rr, lr);
+  asteroidsThrusting = readButton(ru) == LOW;
+
+  if (now - asteroidsLastFrame >= 30) {
+    float dt = (now - asteroidsLastFrame) / 100.0f;
+    float cameraDx = 0.0f;
+    float cameraDy = 0.0f;
+    asteroidsLastFrame = now;
+
+    if (rotatingLeft) asteroidsShipAngle -= 0.12f * dt * 3.0f;
+    if (rotatingRight) asteroidsShipAngle += 0.12f * dt * 3.0f;
+    if (asteroidsThrusting && asteroidsShipActive) {
+      asteroidsShipVx += cos(asteroidsShipAngle) * 0.12f * dt * 3.0f;
+      asteroidsShipVy += sin(asteroidsShipAngle) * 0.12f * dt * 3.0f;
+    }
+    if (asteroidsShipVx > 1.4f) asteroidsShipVx = 1.4f;
+    if (asteroidsShipVx < -1.4f) asteroidsShipVx = -1.4f;
+    if (asteroidsShipVy > 1.4f) asteroidsShipVy = 1.4f;
+    if (asteroidsShipVy < -1.4f) asteroidsShipVy = -1.4f;
+    asteroidsShipVx *= 0.96f;
+    asteroidsShipVy *= 0.96f;
+    if (asteroidsShipActive) {
+      cameraDx = asteroidsShipVx;
+      cameraDy = asteroidsShipVy;
+    } else if (now >= asteroidsRespawnAt) {
+      respawnAsteroidsShip();
+    }
+
+    if (readButton(rd) == LOW && now - asteroidsLastHyperspace >= 1500 &&
+        asteroidsShipActive) {
+      asteroidsLastHyperspace = now;
+      float warpX = random(-55, 56);
+      float warpY = random(-24, 25);
+      for (uint8_t i = 0; i < asteroidsMaxCount; i++) {
+        if (asteroidsObjects[i].active) {
+          asteroidsObjects[i].x -= warpX;
+          asteroidsObjects[i].y -= warpY;
+          wrapAsteroidsObject(asteroidsObjects[i].x, asteroidsObjects[i].y);
+        }
+      }
+      for (uint8_t i = 0; i < asteroidsMaxBullets; i++) {
+        if (asteroidsBullets[i].active) {
+          asteroidsBullets[i].x -= warpX;
+          asteroidsBullets[i].y -= warpY;
+          wrapAsteroidsObject(asteroidsBullets[i].x, asteroidsBullets[i].y);
+        }
+      }
+      asteroidsShipVx = 0.0f;
+      asteroidsShipVy = 0.0f;
+      cameraDx = 0.0f;
+      cameraDy = 0.0f;
+    }
+
+    for (uint8_t i = 0; i < asteroidsMaxCount; i++) {
+      if (asteroidsObjects[i].active) {
+        asteroidsObjects[i].x += asteroidsObjects[i].vx - cameraDx;
+        asteroidsObjects[i].y += asteroidsObjects[i].vy - cameraDy;
+        asteroidsObjects[i].angle += asteroidsObjects[i].spin;
+        wrapAsteroidsObject(asteroidsObjects[i].x, asteroidsObjects[i].y);
+      }
+    }
+
+    for (uint8_t i = 0; i < asteroidsMaxBullets; i++) {
+      if (asteroidsBullets[i].active) {
+        asteroidsBullets[i].x += asteroidsBullets[i].vx - cameraDx;
+        asteroidsBullets[i].y += asteroidsBullets[i].vy - cameraDy;
+        if (asteroidsBullets[i].x < 0.0f || asteroidsBullets[i].x >= 128.0f ||
+            asteroidsBullets[i].y < 8.0f || asteroidsBullets[i].y >= 64.0f) {
+          asteroidsBullets[i].active = false;
+        }
+      }
+    }
+
+    for (uint8_t b = 0; b < asteroidsMaxBullets; b++) {
+      if (!asteroidsBullets[b].active) continue;
+      for (uint8_t a = 0; a < asteroidsMaxCount; a++) {
+        if (!asteroidsObjects[a].active) continue;
+        float dx = asteroidsBullets[b].x - asteroidsObjects[a].x;
+        float dy = asteroidsBullets[b].y - asteroidsObjects[a].y;
+        float hitRadius = asteroidsObjects[a].radius + 1.5f;
+        if (dx * dx + dy * dy < hitRadius * hitRadius) {
+          asteroidsBullets[b].active = false;
+          uint8_t oldSize = asteroidsObjects[a].size;
+          float oldX = asteroidsObjects[a].x;
+          float oldY = asteroidsObjects[a].y;
+          asteroidsObjects[a].active = false;
+          asteroidsScore += oldSize == 2 ? 20 : 50;
+          if (oldSize == 2) {
+            int slots = 0;
+            for (uint8_t i = 0; i < asteroidsMaxCount && slots < 2; i++) {
+              if (!asteroidsObjects[i].active) {
+                spawnAsteroid(i, oldX, oldY, 1);
+                slots++;
+              }
+            }
+          }
+          if (asteroidsScore > asteroidsHighScore) {
+            asteroidsHighScore = asteroidsScore;
+            highScoresDirty = true;
+          }
+          break;
+        }
+      }
+    }
+
+    if (asteroidsShipActive && now >= asteroidsInvulnerableUntil) {
+      for (uint8_t i = 0; i < asteroidsMaxCount; i++) {
+        if (!asteroidsObjects[i].active) continue;
+        float dx = asteroidsShipX - asteroidsObjects[i].x;
+        float dy = asteroidsShipY - asteroidsObjects[i].y;
+        if (dx * dx + dy * dy < (asteroidsObjects[i].radius + 2.0f) *
+                                (asteroidsObjects[i].radius + 2.0f)) {
+          asteroidsObjects[i].active = false;
+          asteroidsShipActive = false;
+          asteroidsExplosionX = asteroidsShipX;
+          asteroidsExplosionY = asteroidsShipY;
+          asteroidsExplosionStartedAt = now;
+          asteroidsExplosionActive = true;
+          if (asteroidsLives > 0) asteroidsLives--;
+          if (asteroidsLives == 0) {
+            asteroidsGameOver = true;
+          } else {
+            asteroidsRespawnAt = now + 1400;
+          }
+          break;
+        }
+      }
+    }
+
+    bool anyAsteroids = false;
+    for (uint8_t i = 0; i < asteroidsMaxCount; i++) {
+      if (asteroidsObjects[i].active) {
+        anyAsteroids = true;
+        break;
+      }
+    }
+    if (!anyAsteroids && !asteroidsGameOver) {
+      asteroidsWave++;
+      asteroidsScore += 100;
+      if (asteroidsScore > asteroidsHighScore) {
+        asteroidsHighScore = asteroidsScore;
+        highScoresDirty = true;
+      }
+      startAsteroidsWave();
+    }
+  }
+
+  bool shootPressed = readButton(singlePlayerSelectPin()) == LOW;
+  if (shootPressed && !asteroidsShootWasPressed &&
+      asteroidsShipActive && now - asteroidsLastShot >= 180) {
+    int slot = -1;
+    for (uint8_t i = 0; i < asteroidsMaxBullets; i++) {
+      if (!asteroidsBullets[i].active) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot >= 0) {
+      asteroidsBullets[slot].x = asteroidsShipX + cos(asteroidsShipAngle) * 4.5f;
+      asteroidsBullets[slot].y = asteroidsShipY + sin(asteroidsShipAngle) * 4.5f;
+      asteroidsBullets[slot].vx = cos(asteroidsShipAngle) * 3.2f + asteroidsShipVx;
+      asteroidsBullets[slot].vy = sin(asteroidsShipAngle) * 3.2f + asteroidsShipVy;
+      asteroidsBullets[slot].active = true;
+      asteroidsLastShot = now;
+    }
+  }
+  asteroidsShootWasPressed = shootPressed;
+
+  drawAsteroidsGame();
+}
+
 const uint8_t invadersColumns = 7;
 const uint8_t invadersRows = 3;
 const uint8_t invadersCount = invadersColumns * invadersRows;
@@ -4742,6 +5306,7 @@ const games gameList[] = {
   MouseEmulator,
   SnakeGame,
   InvadersGame,
+  AsteroidsGame,
   SimonGame,
   Settings
 };
