@@ -123,6 +123,33 @@ void saveSettingsToNVS() {
   highScoresDirty = false;
 }
 
+bool resetSpecificHighScore(uint8_t scoreIndex) {
+  const char *key = nullptr;
+  uint32_t *score = nullptr;
+  switch (scoreIndex) {
+    case 0: key = "dinoHigh"; score = &dinoHighScore; break;
+    case 1: key = "2048BestTile"; score = &game2048BestScore; break;
+    case 2: key = "dropMergeHigh"; score = &dropMergeHighScore; break;
+    case 3: key = "sokobanHighLevel"; score = &sokobanHighLevel; break;
+    case 4: key = "pacmanHigh"; score = &pacmanHighScore; break;
+    case 5: key = "flappyHigh"; score = &flappyHighScore; break;
+    case 6: key = "snakeHigh"; score = &snakeHighScore; break;
+    case 7: key = "invadersHigh"; score = &invadersHighScore; break;
+    case 8: key = "asteroidsHigh"; score = &asteroidsHighScore; break;
+    case 9: key = "simonHigh"; score = &simonHighScore; break;
+    default: return false;
+  }
+  if (!preferences.begin("game_cfg", false)) {
+    return false;
+  }
+  bool success = preferences.putUInt(key, 0) == sizeof(uint32_t);
+  preferences.end();
+  if (success) {
+    *score = 0;
+  }
+  return success;
+}
+
 const uint8_t ru = 12;
 const uint8_t rd = 10;
 const uint8_t rl = 11;
@@ -300,11 +327,33 @@ int mode = 0;
 bool waitForMenuRelease = false;
 const String viewingModes[15]{ "DinoGame", "2048", "2248", "DropMerge", "Sokoban", "Pac-Man", "FlappyBird", "Pong", "Duel", "Mouse", "Snake", "Invaders", "Asteroids", "Simon", "Settings" };
 int viewingMode = 0;
-const String SettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
+const String SettingsOptions[8]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Reset Data", "Back" };
 int settingsOption = 0;
 bool waitForSettingsRelease = false;
-const String viewingSettingsOptions[7]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Back" };
+const String viewingSettingsOptions[8]{ "Mouse Sensitivity", "Scroll Sensitivity", "Mouse Accel", "Accel Rate", "Flip Screen & Buttons", "Left-Handed Mode", "Reset Data", "Back" };
 int viewingSettingsOption = 0;
+enum ResetSettingsPage : uint8_t {
+  resetSettingsMain,
+  resetSettingsHighScores,
+  resetSettingsConfirm
+};
+uint8_t resetSettingsPage = resetSettingsMain;
+uint8_t resetSettingsSelection = 0;
+uint8_t resetSettingsFirstVisible = 0;
+uint8_t resetConfirmTarget = 0;
+uint8_t resetConfirmScoreIndex = 0;
+uint8_t resetConfirmSelection = 0;
+bool resetSettingsError = false;
+bool resetSettingsUpWasPressed = false;
+bool resetSettingsDownWasPressed = false;
+bool resetSettingsSelectWasPressed = false;
+bool resetSettingsBackWasPressed = false;
+bool resetSettingsWaitRelease = false;
+
+bool reset2048SavedGames();
+bool reset2248SavedGames();
+bool resetDropMergeSavedGames();
+bool resetSpecificHighScore(uint8_t scoreIndex);
 
 void returnToMainMenu(uint8_t menuIndex) {
   mode = 0;
@@ -317,6 +366,9 @@ typedef void (*settingsFunctions)();
 
 void returnToSettings() {
   settingsOption = 0;
+  resetSettingsPage = resetSettingsMain;
+  resetSettingsSelection = 0;
+  resetSettingsFirstVisible = 0;
   waitForSettingsRelease = true;
 }
 
@@ -447,6 +499,168 @@ void back() {
   settingsOption = 0;
 }
 
+void drawResetSettingsMenu() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  if (resetSettingsPage == resetSettingsMain) {
+    const char *options[] = {
+      "2048 SAVES", "2248 SAVES", "DROP MERGE SAVES",
+      "HIGH SCORES", "BACK"
+    };
+    display.setCursor(2, 0);
+    display.print("RESET DATA");
+    for (uint8_t row = 0; row < ARRAY_LENGTH(options); row++) {
+      display.setCursor(3, 10 + row * 9);
+      display.print(row == resetSettingsSelection ? ">" : " ");
+      display.print(options[row]);
+    }
+    display.setCursor(2, 56);
+    display.print(resetSettingsError ? "RESET FAILED" : "UD=Move RS=Choose");
+  } else if (resetSettingsPage == resetSettingsHighScores) {
+    const char *scores[] = {
+      "DINO", "2048", "DROP MERGE", "SOKOBAN", "PAC-MAN",
+      "FLAPPY BIRD", "SNAKE", "INVADERS", "ASTEROIDS", "SIMON", "BACK"
+    };
+    display.setCursor(2, 0);
+    display.print("RESET HIGH SCORE");
+    for (uint8_t row = 0; row < 4; row++) {
+      uint8_t option = resetSettingsFirstVisible + row;
+      if (option >= ARRAY_LENGTH(scores)) {
+        break;
+      }
+      display.setCursor(3, 10 + row * 10);
+      display.print(option == resetSettingsSelection ? ">" : " ");
+      display.print(scores[option]);
+    }
+    display.setCursor(2, 56);
+    display.print(resetSettingsError ? "RESET FAILED" : "UD=Move RS=Choose");
+  } else {
+    display.setCursor(2, 3);
+    display.print("CLEAR ");
+    if (resetConfirmTarget == 0) {
+      display.print("2048 SAVES?");
+    } else if (resetConfirmTarget == 1) {
+      display.print("2248 SAVES?");
+    } else if (resetConfirmTarget == 2) {
+      display.print("DROP MERGE SAVES?");
+    } else {
+      display.print("HIGH SCORE?");
+    }
+    if (resetConfirmTarget == 3) {
+      const char *scores[] = {
+        "DINO", "2048", "DROP MERGE", "SOKOBAN", "PAC-MAN",
+        "FLAPPY BIRD", "SNAKE", "INVADERS", "ASTEROIDS", "SIMON"
+      };
+      display.setCursor(2, 17);
+      display.print(scores[resetConfirmScoreIndex]);
+    }
+    display.setCursor(22, 38);
+    display.print(resetConfirmSelection == 0 ? ">NO" : " NO");
+    display.setCursor(74, 38);
+    display.print(resetConfirmSelection == 1 ? ">YES" : " YES");
+    display.setCursor(2, 56);
+    display.print(resetSettingsError ? "RESET FAILED" : "UD=Pick RS=OK LS=Back");
+  }
+  display.display();
+}
+
+void resetDataSettings() {
+  bool upPressed = readButton(ru) == LOW;
+  bool downPressed = readButton(rd) == LOW;
+  bool selectPressed = readButton(rs) == LOW;
+  bool backPressed = readButton(ls) == LOW;
+  bool upTapped = upPressed && !resetSettingsUpWasPressed;
+  bool downTapped = downPressed && !resetSettingsDownWasPressed;
+  bool selectTapped = selectPressed && !resetSettingsSelectWasPressed;
+  bool backTapped = backPressed && !resetSettingsBackWasPressed;
+  resetSettingsUpWasPressed = upPressed;
+  resetSettingsDownWasPressed = downPressed;
+  resetSettingsSelectWasPressed = selectPressed;
+  resetSettingsBackWasPressed = backPressed;
+
+  if (resetSettingsWaitRelease) {
+    if (!upPressed && !downPressed && !selectPressed && !backPressed) {
+      resetSettingsWaitRelease = false;
+    }
+    drawResetSettingsMenu();
+    return;
+  }
+
+  if (resetSettingsPage == resetSettingsMain) {
+    if (upTapped) {
+      resetSettingsSelection = (resetSettingsSelection + 4) % 5;
+    } else if (downTapped) {
+      resetSettingsSelection = (resetSettingsSelection + 1) % 5;
+    }
+    if (backTapped || (selectTapped && resetSettingsSelection == 4)) {
+      returnToSettings();
+      return;
+    }
+    if (selectTapped) {
+      resetSettingsError = false;
+      if (resetSettingsSelection < 3) {
+        resetConfirmTarget = resetSettingsSelection;
+        resetConfirmSelection = 0;
+        resetSettingsPage = resetSettingsConfirm;
+      } else {
+        resetSettingsPage = resetSettingsHighScores;
+        resetSettingsSelection = 0;
+        resetSettingsFirstVisible = 0;
+      }
+    }
+  } else if (resetSettingsPage == resetSettingsHighScores) {
+    if (upTapped) {
+      resetSettingsSelection = (resetSettingsSelection + 10) % 11;
+    } else if (downTapped) {
+      resetSettingsSelection = (resetSettingsSelection + 1) % 11;
+    }
+    if (resetSettingsSelection < resetSettingsFirstVisible) {
+      resetSettingsFirstVisible = resetSettingsSelection;
+    } else if (resetSettingsSelection >= resetSettingsFirstVisible + 4) {
+      resetSettingsFirstVisible = resetSettingsSelection - 3;
+    }
+    if (backTapped || (selectTapped && resetSettingsSelection == 10)) {
+      resetSettingsPage = resetSettingsMain;
+      resetSettingsSelection = 3;
+      resetSettingsFirstVisible = 0;
+    } else if (selectTapped) {
+      resetConfirmTarget = 3;
+      resetConfirmScoreIndex = resetSettingsSelection;
+      resetConfirmSelection = 0;
+      resetSettingsPage = resetSettingsConfirm;
+      resetSettingsError = false;
+    }
+  } else {
+    if (upTapped || downTapped) {
+      resetConfirmSelection = 1 - resetConfirmSelection;
+    }
+    if (backTapped || (selectTapped && resetConfirmSelection == 0)) {
+      resetSettingsPage = resetConfirmTarget == 3
+        ? resetSettingsHighScores
+        : resetSettingsMain;
+      resetSettingsError = false;
+    } else if (selectTapped && resetConfirmSelection == 1) {
+      bool success = resetConfirmTarget == 0
+        ? reset2048SavedGames()
+        : resetConfirmTarget == 1
+          ? reset2248SavedGames()
+          : resetConfirmTarget == 2
+            ? resetDropMergeSavedGames()
+            : resetSpecificHighScore(resetConfirmScoreIndex);
+      resetSettingsError = !success;
+      if (success) {
+        resetSettingsPage = resetSettingsMain;
+        resetSettingsSelection = 0;
+        resetSettingsFirstVisible = 0;
+        resetSettingsWaitRelease = true;
+      }
+    }
+  }
+  drawResetSettingsMenu();
+}
+
 const settingsFunctions settingsFunctionList[] = {
   changeMouseSensitivity,
   changeScrollSensitivity,
@@ -454,6 +668,7 @@ const settingsFunctions settingsFunctionList[] = {
   changeMouseAccelerationRate,
   changeOrientation,
   changeLeftHandedMode,
+  resetDataSettings,
   back
 };
 
@@ -3165,6 +3380,115 @@ bool refreshDropMergeSaves() {
   }
   preferences.end();
   return true;
+}
+
+bool reset2048SavedGames() {
+  if (!preferences.begin("game_cfg", false)) {
+    return false;
+  }
+  bool success = true;
+  for (uint8_t slot = 0; slot < max2048Saves && success; slot++) {
+    const char *key = gameSaveKeys[slot];
+    if (preferences.isKey(key)) {
+      success = preferences.remove(key);
+    }
+  }
+  if (success && preferences.isKey(last2048GameKey)) {
+    success = preferences.remove(last2048GameKey);
+  }
+  if (success && preferences.isKey(last2048SlotKey)) {
+    success = preferences.remove(last2048SlotKey);
+  }
+  if (success) {
+    success = preferences.remove("2048Slots") ||
+      !preferences.isKey("2048Slots");
+  }
+  preferences.end();
+  if (success) {
+    if (!preferences.begin("game_cfg", true)) {
+      return false;
+    }
+    for (uint8_t slot = 0; slot < max2048Saves && success; slot++) {
+      success = !preferences.isKey(gameSaveKeys[slot]);
+    }
+    success = success && !preferences.isKey(last2048GameKey) &&
+      !preferences.isKey(last2048SlotKey);
+    preferences.end();
+  }
+  if (success) {
+    success = refresh2048SaveCount() && saved2048Count == 0;
+  }
+  if (success) {
+    game2048ActiveSaveSlot = no2048SaveSlot;
+  }
+  return success;
+}
+
+bool reset2248SavedGames() {
+  if (!preferences.begin("game_cfg", false)) {
+    return false;
+  }
+  bool success = true;
+  for (uint8_t slot = 0; slot < max2248Saves && success; slot++) {
+    const char *key = gameSaveKeys[max2048Saves + maxDropMergeSaves + slot];
+    if (preferences.isKey(key)) {
+      success = preferences.remove(key);
+    }
+  }
+  if (success && preferences.isKey(last2248GameKey)) {
+    success = preferences.remove(last2248GameKey);
+  }
+  if (success && preferences.isKey(last2248SlotKey)) {
+    success = preferences.remove(last2248SlotKey);
+  }
+  if (success) {
+    success = preferences.remove("2248Slots") ||
+      !preferences.isKey("2248Slots");
+  }
+  preferences.end();
+  if (success) {
+    if (!preferences.begin("game_cfg", true)) {
+      return false;
+    }
+    for (uint8_t slot = 0; slot < max2248Saves && success; slot++) {
+      success = !preferences.isKey(
+        gameSaveKeys[max2048Saves + maxDropMergeSaves + slot]);
+    }
+    success = success && !preferences.isKey(last2248GameKey) &&
+      !preferences.isKey(last2248SlotKey);
+    preferences.end();
+  }
+  if (success) {
+    success = refresh2248SaveCount() && saved2248Count == 0;
+  }
+  if (success) {
+    game2248ActiveSaveSlot = no2048SaveSlot;
+  }
+  return success;
+}
+
+bool resetDropMergeSavedGames() {
+  if (!preferences.begin("game_cfg", false)) {
+    return false;
+  }
+  bool success = true;
+  for (uint8_t slot = 0; slot < maxDropMergeSaves && success; slot++) {
+    const char *key = gameSaveKeys[max2048Saves + slot];
+    if (preferences.isKey(key)) {
+      success = preferences.remove(key);
+    }
+  }
+  preferences.end();
+  if (success) {
+    success = refreshDropMergeSaves() && dropMergeSavedCount == 0;
+  }
+  if (success) {
+    dropMergeActiveSaveSlot = no2048SaveSlot;
+    for (uint8_t slot = 0; slot < maxDropMergeSaves; slot++) {
+      dropMergeSaveExists[slot] = false;
+    }
+  }
+  return success;
 }
 
 bool saveDropMergeGame(uint8_t slot) {
@@ -6452,6 +6776,16 @@ void Settings() {
     if (settingsOption == 0) {
       if (readButton(rs) == LOW) {
         settingsOption = viewingSettingsOption + 1;
+        if (viewingSettingsOption == 6) {
+          resetSettingsPage = resetSettingsMain;
+          resetSettingsSelection = 0;
+          resetSettingsFirstVisible = 0;
+          resetSettingsError = false;
+          resetSettingsUpWasPressed = false;
+          resetSettingsDownWasPressed = false;
+          resetSettingsSelectWasPressed = false;
+          resetSettingsBackWasPressed = false;
+        }
         waitForSettingsRelease = true;
         return;
       }
