@@ -43,15 +43,6 @@ const char *const last2048GameKey = "2048Last";
 const char *const last2048SlotKey = "2048LastSlot";
 const char *const last2248GameKey = "2248Last";
 const char *const last2248SlotKey = "2248LastSlot";
-const uint8_t maxPowerOf2Exponent = 31;
-uint32_t tileValueFromExponent(uint8_t exponent) {
-  if (exponent == 0) {
-    return 0;
-  }
-  return exponent > maxPowerOf2Exponent
-    ? (1UL << maxPowerOf2Exponent)
-    : (1UL << exponent);
-}
 struct Saved2048Game {
   uint8_t tiles[16];
   uint32_t highestTile;
@@ -68,8 +59,22 @@ struct Saved2248Game {
   uint32_t highestTile;
   uint8_t gameOver;
 };
+struct SnakeSegment {
+  uint8_t x;
+  uint8_t y;
+};
 uint8_t saved2048Count = 0;
 uint8_t saved2248Count = 0;
+const uint8_t maxPowerOf2Exponent = 31;
+
+uint32_t tileValueFromExponent(uint8_t exponent) {
+  if (exponent == 0) {
+    return 0;
+  }
+  return exponent > maxPowerOf2Exponent
+    ? (1UL << maxPowerOf2Exponent)
+    : (1UL << exponent);
+}
 
 void loadSettingsFromNVS() {
   preferences.begin("game_cfg", true);
@@ -4903,14 +4908,12 @@ void FlappyBird() {
   drawFlappyGame();
 }
 
-const uint8_t snakeGridWidth = 16;
-const uint8_t snakeGridHeight = 6;
+const uint8_t snakeGridWidth = 25;
+const uint8_t snakeGridHeight = 10;
 const uint8_t snakeCellCount = snakeGridWidth * snakeGridHeight;
-const uint8_t snakeCellSize = 8;
-struct SnakeSegment {
-  uint8_t x;
-  uint8_t y;
-};
+const uint8_t snakeCellSize = 5;
+const int snakeBoardX = 1;
+const int snakeBoardY = 0;
 SnakeSegment snakeBody[snakeCellCount];
 uint8_t snakeLength = 3;
 uint8_t snakeDirection = 0;
@@ -4920,7 +4923,72 @@ uint8_t snakeFoodY = 0;
 bool snakeStarted = false;
 bool snakeGameOver = false;
 bool snakeWon = false;
+bool snakeModeChosen = false;
+bool snakeSinglePlayer = true;
+bool snakeModeWaitRelease = true;
+bool snakeModeUpWasPressed = false;
+bool snakeModeDownWasPressed = false;
 unsigned long snakeLastMove = 0;
+unsigned long snakeReadyUntil = 0;
+
+void drawSnakeFood(uint8_t foodX, uint8_t foodY) {
+  int fx = snakeBoardX + foodX * snakeCellSize + 2;
+  int fy = snakeBoardY + foodY * snakeCellSize + 2;
+  if ((millis() / 220) % 2 == 0) {
+    display.fillCircle(fx, fy, 2, SSD1306_WHITE);
+  } else {
+    display.drawCircle(fx, fy, 2, SSD1306_WHITE);
+  }
+}
+
+void drawSnakeBody(const SnakeSegment body[], uint8_t length, bool hollow) {
+  for (uint8_t i = 0; i < length; i++) {
+    int x = snakeBoardX + body[i].x * snakeCellSize;
+    int y = snakeBoardY + body[i].y * snakeCellSize;
+    if (!hollow) {
+      if (i == 0) {
+        display.fillRect(x, y, snakeCellSize, snakeCellSize, SSD1306_WHITE);
+        display.drawPixel(x + 2, y + 2, SSD1306_BLACK);
+      } else {
+        display.fillRect(x, y, snakeCellSize - 1, snakeCellSize - 1,
+                         SSD1306_WHITE);
+      }
+    } else {
+      if (i == 0) {
+        display.drawRect(x, y, snakeCellSize, snakeCellSize, SSD1306_WHITE);
+        display.drawPixel(x + 2, y + 2, SSD1306_WHITE);
+      } else {
+        display.drawRect(x, y, snakeCellSize - 1, snakeCellSize - 1,
+                         SSD1306_WHITE);
+      }
+    }
+  }
+}
+
+void drawSnakeReadyBanner() {
+  display.fillRect(43, 19, 42, 13, SSD1306_BLACK);
+  display.drawRect(43, 19, 42, 13, SSD1306_WHITE);
+  display.setCursor(49, 22);
+  display.print("READY");
+}
+
+void startSnake2PGame();
+void Snake2PGame();
+
+void drawSnakeModeSelect() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(34, 5);
+  display.print("SNAKE MODE");
+  display.setCursor(26, 22);
+  display.print(snakeSinglePlayer ? "> 1 PLAYER" : "  1 PLAYER");
+  display.setCursor(26, 34);
+  display.print(snakeSinglePlayer ? "  2 PLAYER" : "> 2 PLAYER");
+  display.setCursor(15, 53);
+  display.print("UP/DOWN  RS=PLAY");
+  display.display();
+}
 
 bool spawnSnakeFood() {
   uint8_t emptyCells[snakeCellCount];
@@ -4949,16 +5017,19 @@ bool spawnSnakeFood() {
 }
 
 void startSnakeGame() {
+  uint8_t startX = snakeGridWidth / 2;
+  uint8_t startY = snakeGridHeight / 2;
   snakeLength = 3;
-  snakeBody[0] = { 8, 3 };
-  snakeBody[1] = { 7, 3 };
-  snakeBody[2] = { 6, 3 };
+  snakeBody[0] = { startX, startY };
+  snakeBody[1] = { (uint8_t)(startX - 1), startY };
+  snakeBody[2] = { (uint8_t)(startX - 2), startY };
   snakeDirection = 0;
   snakeNextDirection = 0;
   snakeGameOver = false;
   snakeWon = false;
   snakeStarted = true;
-  snakeLastMove = millis();
+  snakeReadyUntil = millis() + 700;
+  snakeLastMove = snakeReadyUntil;
   spawnSnakeFood();
 }
 
@@ -4967,38 +5038,86 @@ void drawSnakeGame() {
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
   if (snakeGameOver) {
-    display.setCursor(32, 5);
-    display.print(snakeWon ? "YOU WIN!" : "GAME OVER");
-    display.setCursor(10, 23);
+    const char *title = snakeWon ? "YOU WIN!" : "GAME OVER";
+    int titleWidth = strlen(title) * 12;
+    display.setTextSize(2);
+    display.setCursor((128 - titleWidth) / 2, 6);
+    display.print(title);
+
+    display.setTextSize(1);
+    display.fillRect(10, 29, 5, 5, SSD1306_WHITE);
+    display.setCursor(18, 28);
     display.print("SCORE:");
     display.print(snakeLength - 3);
-    display.setCursor(70, 23);
+    display.setCursor(76, 28);
     display.print("HI:");
     display.print(snakeHighScore);
-    display.setCursor(2, 53);
-    display.print(leftHandedMode ? "LS=Retry RS=Menu" : "RS=Retry LS=Menu");
+    display.setCursor(14, 54);
+    display.print(leftHandedMode ? "LS=Retry  RS=Menu" : "RS=Retry  LS=Menu");
   } else {
-    display.drawLine(0, 49, 127, 49, SSD1306_WHITE);
-    for (uint8_t i = 0; i < snakeLength; i++) {
-      int x = snakeBody[i].x * snakeCellSize;
-      int y = snakeBody[i].y * snakeCellSize;
-      display.fillRect(x + 1, y + 1, 6, 6, SSD1306_WHITE);
+    display.drawLine(0, 51, 127, 51, SSD1306_WHITE);
+    drawSnakeBody(snakeBody, snakeLength, false);
+    drawSnakeFood(snakeFoodX, snakeFoodY);
+    if (millis() < snakeReadyUntil) {
+      drawSnakeReadyBanner();
     }
-    display.fillCircle(snakeFoodX * snakeCellSize + 4,
-                       snakeFoodY * snakeCellSize + 4, 3, SSD1306_WHITE);
-    display.setCursor(2, 53);
+    display.fillRect(2, 56, 5, 5, SSD1306_WHITE);
+    display.setCursor(9, 55);
     display.print("S:");
     display.print(snakeLength - 3);
-    display.setCursor(40, 53);
+    display.setCursor(45, 55);
     display.print("HI:");
     display.print(snakeHighScore);
-    display.setCursor(82, 53);
+    display.setCursor(86, 55);
     display.print(leftHandedMode ? "RS=Menu" : "LS=Menu");
   }
   display.display();
 }
 
 void SnakeGame() {
+  if (!snakeModeChosen) {
+    bool upPressed = readButton(ru) == LOW;
+    bool downPressed = readButton(rd) == LOW;
+    if (snakeModeWaitRelease) {
+      if (readButton(rs) == HIGH && readButton(ls) == HIGH) {
+        snakeModeWaitRelease = false;
+      }
+      snakeModeUpWasPressed = upPressed;
+      snakeModeDownWasPressed = downPressed;
+      drawSnakeModeSelect();
+      return;
+    }
+
+    if (upPressed && !snakeModeUpWasPressed) {
+      snakeSinglePlayer = true;
+    } else if (downPressed && !snakeModeDownWasPressed) {
+      snakeSinglePlayer = false;
+    }
+    snakeModeUpWasPressed = upPressed;
+    snakeModeDownWasPressed = downPressed;
+
+    if (readButton(rs) == LOW) {
+      snakeModeChosen = true;
+      if (snakeSinglePlayer) {
+        startSnakeGame();
+      } else {
+        startSnake2PGame();
+      }
+    } else if (readButton(ls) == LOW) {
+      snakeModeWaitRelease = true;
+      returnToMainMenu(menuSnake);
+      return;
+    } else {
+      drawSnakeModeSelect();
+      return;
+    }
+  }
+
+  if (!snakeSinglePlayer) {
+    Snake2PGame();
+    return;
+  }
+
   if (!snakeStarted) {
     startSnakeGame();
   }
@@ -5012,6 +5131,8 @@ void SnakeGame() {
       delay(200);
     } else if (readButton(singlePlayerBackPin()) == LOW) {
       snakeStarted = false;
+      snakeModeChosen = false;
+      snakeModeWaitRelease = true;
       returnToMainMenu(menuSnake);
       delay(200);
     }
@@ -5024,6 +5145,8 @@ void SnakeGame() {
       saveSettingsToNVS();
     }
     snakeStarted = false;
+    snakeModeChosen = false;
+    snakeModeWaitRelease = true;
     returnToMainMenu(menuSnake);
     delay(200);
     return;
@@ -5043,8 +5166,11 @@ void SnakeGame() {
     snakeNextDirection = requestedDirection;
   }
 
-  if (millis() - snakeLastMove >= 250) {
-    snakeLastMove = millis();
+  unsigned long now = millis();
+  uint16_t foodEaten = snakeLength - 3;
+  unsigned long moveInterval = foodEaten >= 20 ? 120UL : 200UL - foodEaten * 4UL;
+  if (now >= snakeReadyUntil && now - snakeLastMove >= moveInterval) {
+    snakeLastMove = now;
     snakeDirection = snakeNextDirection;
     int nextX = snakeBody[0].x;
     int nextY = snakeBody[0].y;
@@ -5088,6 +5214,290 @@ void SnakeGame() {
     }
   }
   drawSnakeGame();
+}
+
+//snake 2p--------------------------------
+SnakeSegment snake2PBody[2][snakeCellCount];
+uint8_t snake2PLength[2] = { 3, 3 };
+uint8_t snake2PDirection[2] = { 0, 2 };
+uint8_t snake2PNextDirection[2] = { 0, 2 };
+uint8_t snake2PFoodX = 0;
+uint8_t snake2PFoodY = 0;
+uint8_t snake2PWinner = 2; // 0 = P1, 1 = P2, 2 = Draw
+uint8_t snake2PWins[2] = { 0, 0 };
+bool snake2PStarted = false;
+bool snake2PGameOver = false;
+bool snake2PSelectWasPressed[2] = { false, false };
+unsigned long snake2PLastMove = 0;
+unsigned long snake2PReadyUntil = 0;
+
+bool snake2PCellOccupied(uint8_t x, uint8_t y) {
+  for (uint8_t p = 0; p < 2; p++) {
+    for (uint8_t i = 0; i < snake2PLength[p]; i++) {
+      if (snake2PBody[p][i].x == x && snake2PBody[p][i].y == y) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool spawnSnake2PFood() {
+  uint8_t emptyCells[snakeCellCount];
+  uint8_t emptyCount = 0;
+  for (uint8_t cell = 0; cell < snakeCellCount; cell++) {
+    uint8_t x = cell % snakeGridWidth;
+    uint8_t y = cell / snakeGridWidth;
+    if (!snake2PCellOccupied(x, y)) {
+      emptyCells[emptyCount++] = cell;
+    }
+  }
+  if (emptyCount == 0) {
+    return false;
+  }
+  uint8_t foodCell = emptyCells[random(0, emptyCount)];
+  snake2PFoodX = foodCell % snakeGridWidth;
+  snake2PFoodY = foodCell / snakeGridWidth;
+  return true;
+}
+
+void startSnake2PGame() {
+  uint8_t startY = snakeGridHeight / 2;
+  snake2PLength[0] = 3;
+  snake2PBody[0][0] = { 5, startY };
+  snake2PBody[0][1] = { 4, startY };
+  snake2PBody[0][2] = { 3, startY };
+  snake2PDirection[0] = 0;
+  snake2PNextDirection[0] = 0;
+
+  snake2PLength[1] = 3;
+  snake2PBody[1][0] = { (uint8_t)(snakeGridWidth - 6), startY };
+  snake2PBody[1][1] = { (uint8_t)(snakeGridWidth - 5), startY };
+  snake2PBody[1][2] = { (uint8_t)(snakeGridWidth - 4), startY };
+  snake2PDirection[1] = 2;
+  snake2PNextDirection[1] = 2;
+
+  snake2PWinner = 2;
+  snake2PGameOver = false;
+  snake2PStarted = true;
+  snake2PSelectWasPressed[0] = readButton(ls) == LOW;
+  snake2PSelectWasPressed[1] = readButton(rs) == LOW;
+  snake2PReadyUntil = millis() + 700;
+  snake2PLastMove = snake2PReadyUntil;
+  spawnSnake2PFood();
+}
+
+void updateSnake2PDirection(uint8_t player, uint8_t upPin, uint8_t downPin,
+                            uint8_t leftPin, uint8_t rightPin) {
+  uint8_t requested = snake2PNextDirection[player];
+  if (readButton(upPin) == LOW) {
+    requested = 3;
+  } else if (readButton(downPin) == LOW) {
+    requested = 1;
+  } else if (readButton(leftPin) == LOW) {
+    requested = 2;
+  } else if (readButton(rightPin) == LOW) {
+    requested = 0;
+  }
+  if (requested != (snake2PDirection[player] + 2) % 4) {
+    snake2PNextDirection[player] = requested;
+  }
+}
+
+void drawSnake2PGame() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  if (snake2PGameOver) {
+    const char *title = snake2PWinner == 0
+      ? "P1 WINS!"
+      : snake2PWinner == 1 ? "P2 WINS!" : "DRAW!";
+    int titleWidth = strlen(title) * 12;
+    display.setTextSize(2);
+    display.setCursor((128 - titleWidth) / 2, 6);
+    display.print(title);
+
+    display.setTextSize(1);
+    display.fillRect(10, 29, 5, 5, SSD1306_WHITE);
+    display.setCursor(18, 28);
+    display.print("P1:");
+    display.print(snake2PLength[0] - 3);
+
+    display.drawRect(70, 29, 5, 5, SSD1306_WHITE);
+    display.setCursor(78, 28);
+    display.print("P2:");
+    display.print(snake2PLength[1] - 3);
+
+    display.setCursor(34, 40);
+    display.print("WINS ");
+    display.print(snake2PWins[0]);
+    display.print("-");
+    display.print(snake2PWins[1]);
+
+    display.setCursor(14, 54);
+    display.print("RS=Retry  LS=Menu");
+  } else {
+    display.drawLine(0, 51, 127, 51, SSD1306_WHITE);
+    drawSnakeBody(snake2PBody[0], snake2PLength[0], false);
+    drawSnakeBody(snake2PBody[1], snake2PLength[1], true);
+    drawSnakeFood(snake2PFoodX, snake2PFoodY);
+
+    if (millis() < snake2PReadyUntil) {
+      drawSnakeReadyBanner();
+    }
+
+    display.fillRect(2, 56, 5, 5, SSD1306_WHITE);
+    display.setCursor(9, 55);
+    display.print("P1:");
+    display.print(snake2PLength[0] - 3);
+
+    display.drawRect(45, 56, 5, 5, SSD1306_WHITE);
+    display.setCursor(52, 55);
+    display.print("P2:");
+    display.print(snake2PLength[1] - 3);
+
+    display.setCursor(92, 55);
+    display.print("LS+RS");
+  }
+  display.display();
+}
+
+void Snake2PGame() {
+  if (!snake2PStarted) {
+    startSnake2PGame();
+    drawSnake2PGame();
+    return;
+  }
+
+  bool selectPressed[2] = {
+    readButton(ls) == LOW,
+    readButton(rs) == LOW
+  };
+  bool selectTapped[2] = {
+    selectPressed[0] && !snake2PSelectWasPressed[0],
+    selectPressed[1] && !snake2PSelectWasPressed[1]
+  };
+  snake2PSelectWasPressed[0] = selectPressed[0];
+  snake2PSelectWasPressed[1] = selectPressed[1];
+
+  if (snake2PGameOver) {
+    if (selectTapped[1] && !selectPressed[0]) {
+      startSnake2PGame();
+    } else if (selectTapped[0] && !selectPressed[1]) {
+      snake2PStarted = false;
+      snake2PWins[0] = 0;
+      snake2PWins[1] = 0;
+      snakeModeChosen = false;
+      snakeModeWaitRelease = true;
+      returnToMainMenu(menuSnake);
+    }
+    drawSnake2PGame();
+    return;
+  }
+
+  if (selectPressed[0] && selectPressed[1]) {
+    snake2PStarted = false;
+    snake2PWins[0] = 0;
+    snake2PWins[1] = 0;
+    snakeModeChosen = false;
+    snakeModeWaitRelease = true;
+    returnToMainMenu(menuSnake);
+    return;
+  }
+
+  updateSnake2PDirection(0, lu, ld, ll, lr);
+  updateSnake2PDirection(1, ru, rd, rl, rr);
+
+  unsigned long now = millis();
+  uint16_t foodEaten = (snake2PLength[0] - 3) + (snake2PLength[1] - 3);
+  unsigned long moveInterval = foodEaten >= 20 ? 120UL : 200UL - foodEaten * 4UL;
+  if (now >= snake2PReadyUntil && now - snake2PLastMove >= moveInterval) {
+    snake2PLastMove = now;
+    int nextX[2];
+    int nextY[2];
+    bool eating[2];
+    bool dead[2] = { false, false };
+
+    for (uint8_t p = 0; p < 2; p++) {
+      snake2PDirection[p] = snake2PNextDirection[p];
+      nextX[p] = snake2PBody[p][0].x;
+      nextY[p] = snake2PBody[p][0].y;
+      if (snake2PDirection[p] == 0) nextX[p]++;
+      if (snake2PDirection[p] == 1) nextY[p]++;
+      if (snake2PDirection[p] == 2) nextX[p]--;
+      if (snake2PDirection[p] == 3) nextY[p]--;
+      eating[p] = nextX[p] == snake2PFoodX && nextY[p] == snake2PFoodY;
+      if (nextX[p] < 0 || nextX[p] >= snakeGridWidth ||
+          nextY[p] < 0 || nextY[p] >= snakeGridHeight) {
+        dead[p] = true;
+      }
+    }
+
+    if (nextX[0] == nextX[1] && nextY[0] == nextY[1]) {
+      dead[0] = true;
+      dead[1] = true;
+    } else if (nextX[0] == snake2PBody[1][0].x &&
+               nextY[0] == snake2PBody[1][0].y &&
+               nextX[1] == snake2PBody[0][0].x &&
+               nextY[1] == snake2PBody[0][0].y) {
+      dead[0] = true;
+      dead[1] = true;
+    }
+
+    for (uint8_t p = 0; p < 2; p++) {
+      if (dead[p]) continue;
+      for (uint8_t other = 0; other < 2 && !dead[p]; other++) {
+        uint8_t limit = snake2PLength[other] - (eating[other] ? 0 : 1);
+        for (uint8_t i = 0; i < limit; i++) {
+          if (snake2PBody[other][i].x == nextX[p] &&
+              snake2PBody[other][i].y == nextY[p]) {
+            dead[p] = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (dead[0] || dead[1]) {
+      snake2PGameOver = true;
+      if (dead[0] && dead[1]) {
+        snake2PWinner = 2;
+      } else if (dead[0]) {
+        snake2PWinner = 1;
+        snake2PWins[1]++;
+      } else {
+        snake2PWinner = 0;
+        snake2PWins[0]++;
+      }
+    } else {
+      bool anyAte = false;
+      for (uint8_t p = 0; p < 2; p++) {
+        if (eating[p]) {
+          snake2PLength[p]++;
+          anyAte = true;
+        }
+        for (int i = snake2PLength[p] - 1; i > 0; i--) {
+          snake2PBody[p][i] = snake2PBody[p][i - 1];
+        }
+        snake2PBody[p][0].x = nextX[p];
+        snake2PBody[p][0].y = nextY[p];
+      }
+      if (anyAte && !spawnSnake2PFood()) {
+        snake2PGameOver = true;
+        if (snake2PLength[0] > snake2PLength[1]) {
+          snake2PWinner = 0;
+          snake2PWins[0]++;
+        } else if (snake2PLength[1] > snake2PLength[0]) {
+          snake2PWinner = 1;
+          snake2PWins[1]++;
+        } else {
+          snake2PWinner = 2;
+        }
+      }
+    }
+  }
+  drawSnake2PGame();
 }
 
 const uint8_t asteroidsMaxCount = 3;
