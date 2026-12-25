@@ -19,6 +19,10 @@ bool orientationFlipped = false;
 bool leftHandedMode = false;
 bool settingsDirty = false;
 bool highScoresDirty = false;
+const unsigned long screenSleepTimeoutMs = 60000UL;
+unsigned long lastUserActivityMs = 0;
+bool screenSleeping = false;
+bool waitForWakeRelease = false;
 uint32_t flappyHighScore = 0;
 uint32_t dinoHighScore = 0;
 uint32_t snakeHighScore = 0;
@@ -195,6 +199,16 @@ uint8_t mappedButtonPin(uint8_t pin) {
 
 int readButton(uint8_t pin) {
   return digitalRead(mappedButtonPin(pin));
+}
+
+bool anyButtonPressed() {
+  const uint8_t buttonPins[] = { ru, rd, rl, rr, rs, lu, ld, ll, lr, ls };
+  for (uint8_t i = 0; i < ARRAY_LENGTH(buttonPins); i++) {
+    if (digitalRead(buttonPins[i]) == LOW) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool readSinglePlayerButton(uint8_t rightSidePin, uint8_t leftSidePin) {
@@ -7314,11 +7328,66 @@ void setup() {
   display.setRotation(orientationFlipped ? 0 : 2);
   randomSeed(analogRead(1));
   drawLoadingScreen(random(1500, 2500));
+  lastUserActivityMs = millis();
+}
+
+void enterScreenSleep() {
+  if (settingsDirty || highScoresDirty) {
+    saveSettingsToNVS();
+  }
+  if (mode == menu2048 + 1 && game2048Started && !game2048Over) {
+    save2048AutoCheckpoint();
+  } else if (mode == menu2248 + 1 && game2248Started && !game2248Over) {
+    save2248Checkpoint();
+  }
+
+  mode = 0;
+  settingsOption = 0;
+  resetSettingsPage = resetSettingsMain;
+  waitForMenuRelease = true;
+  game2048MenuOpen = false;
+  game2248MenuOpen = false;
+  dropMergeMenuOpen = false;
+  screenSleeping = true;
+  waitForWakeRelease = false;
+  display.clearDisplay();
+  display.display();
+  display.ssd1306_command(SSD1306_DISPLAYOFF);
 }
 
 void loop() {
   cnt++;
-  delay(5);
+  delay(screenSleeping ? 25 : 5);
+
+  if (screenSleeping) {
+    if (anyButtonPressed()) {
+      display.ssd1306_command(SSD1306_DISPLAYON);
+      screenSleeping = false;
+      waitForWakeRelease = true;
+      waitForMenuRelease = true;
+      lastUserActivityMs = millis();
+      printCenteredText(viewingModes[viewingMode], 2);
+    }
+    return;
+  }
+
+  bool buttonActive = anyButtonPressed();
+  if (waitForWakeRelease) {
+    if (!buttonActive) {
+      waitForWakeRelease = false;
+      lastUserActivityMs = millis();
+    }
+    printCenteredText(viewingModes[viewingMode], 2);
+    return;
+  }
+
+  if (buttonActive) {
+    lastUserActivityMs = millis();
+  } else if (millis() - lastUserActivityMs >= screenSleepTimeoutMs) {
+    enterScreenSleep();
+    return;
+  }
+
   //-------------------------logic for changing states-----------------------------
   if (mode == 0) {
     if (waitForMenuRelease) {
