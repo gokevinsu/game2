@@ -43,19 +43,28 @@ const char *const last2048GameKey = "2048Last";
 const char *const last2048SlotKey = "2048LastSlot";
 const char *const last2248GameKey = "2248Last";
 const char *const last2248SlotKey = "2248LastSlot";
+const uint8_t maxPowerOf2Exponent = 31;
+uint32_t tileValueFromExponent(uint8_t exponent) {
+  if (exponent == 0) {
+    return 0;
+  }
+  return exponent > maxPowerOf2Exponent
+    ? (1UL << maxPowerOf2Exponent)
+    : (1UL << exponent);
+}
 struct Saved2048Game {
-  uint32_t tiles[16];
+  uint8_t tiles[16];
   uint32_t highestTile;
   uint8_t gameOver;
 };
 struct SavedDropMergeGame {
-  uint32_t tiles[16];
+  uint8_t tiles[16];
   uint32_t highestTile;
-  uint32_t nextTile;
+  uint8_t nextTile;
   uint8_t gameOver;
 };
 struct Saved2248Game {
-  uint32_t tiles[16];
+  uint8_t tiles[16];
   uint32_t highestTile;
   uint8_t gameOver;
 };
@@ -984,7 +993,7 @@ const int board2048Y = 10;
 const int board2048CellWidth = 28;
 const int board2048CellHeight = 12;
 const int board2048Gap = 2;
-uint32_t board2048[board2048Size][board2048Size];
+uint8_t board2048[board2048Size][board2048Size];
 uint32_t score2048 = 0;
 bool game2048Started = false;
 bool game2048Over = false;
@@ -1031,19 +1040,19 @@ void spawn2048Tile() {
   }
 
   uint8_t index = random(0, emptyCount);
-  board2048[emptyRows[index]][emptyColumns[index]] = random(0, 10) == 0 ? 4 : 2;
+  board2048[emptyRows[index]][emptyColumns[index]] = random(0, 10) == 0 ? 2 : 1;
 }
 
 uint32_t highestTile2048() {
-  uint32_t highestTile = 0;
+  uint8_t highestExponent = 0;
   for (uint8_t row = 0; row < board2048Size; row++) {
     for (uint8_t column = 0; column < board2048Size; column++) {
-      if (board2048[row][column] > highestTile) {
-        highestTile = board2048[row][column];
+      if (board2048[row][column] > highestExponent) {
+        highestExponent = board2048[row][column];
       }
     }
   }
-  return highestTile;
+  return tileValueFromExponent(highestExponent);
 }
 
 void update2048Score() {
@@ -1077,8 +1086,8 @@ void start2048Game() {
   game2048RightWasPressed = readSinglePlayerButton(rr, lr);
 }
 
-bool collapse2048Line(const uint32_t input[4], uint32_t output[4]) {
-  uint32_t compact[4];
+bool collapse2048Line(const uint8_t input[4], uint8_t output[4]) {
+  uint8_t compact[4];
   uint8_t count = 0;
   for (uint8_t i = 0; i < board2048Size; i++) {
     if (input[i] != 0) {
@@ -1088,9 +1097,10 @@ bool collapse2048Line(const uint32_t input[4], uint32_t output[4]) {
 
   uint8_t outputIndex = 0;
   for (uint8_t i = 0; i < count; i++) {
-    uint32_t value = compact[i];
-    if (i + 1 < count && compact[i] == compact[i + 1]) {
-      value *= 2;
+    uint8_t value = compact[i];
+    if (i + 1 < count && compact[i] == compact[i + 1] &&
+        compact[i] < maxPowerOf2Exponent) {
+      value = compact[i] + 1;
       i++;
     }
     output[outputIndex++] = value;
@@ -1129,8 +1139,8 @@ bool board2048HasMoves() {
 bool move2048(uint8_t direction) {
   bool moved = false;
   for (uint8_t line = 0; line < board2048Size; line++) {
-    uint32_t input[4];
-    uint32_t output[4];
+    uint8_t input[4];
+    uint8_t output[4];
     for (uint8_t position = 0; position < board2048Size; position++) {
       uint8_t row;
       uint8_t column;
@@ -1197,7 +1207,7 @@ void draw2048Board() {
     for (uint8_t column = 0; column < board2048Size; column++) {
       int x = board2048X + column * (board2048CellWidth + board2048Gap);
       int y = board2048Y + row * (board2048CellHeight + board2048Gap);
-      uint32_t value = board2048[row][column];
+      uint32_t value = tileValueFromExponent(board2048[row][column]);
       if (value == 0) {
         display.drawRoundRect(x, y, board2048CellWidth, board2048CellHeight, 2, SSD1306_WHITE);
         continue;
@@ -1387,6 +1397,14 @@ int loadLast2048Game() {
     preferences.getBytes(last2048GameKey, &savedGame, sizeof(Saved2048Game)) == sizeof(Saved2048Game) &&
     savedGame.gameOver <= 1;
   preferences.end();
+  if (success) {
+    for (uint8_t i = 0; i < 16; i++) {
+      if (savedGame.tiles[i] > maxPowerOf2Exponent) {
+        success = false;
+        break;
+      }
+    }
+  }
   if (!success) {
     return -1;
   }
@@ -1483,6 +1501,14 @@ bool load2048Game(uint8_t slot) {
   bool success = preferences.getBytesLength(gameSaveKeys[slot]) == sizeof(Saved2048Game) &&
     preferences.getBytes(gameSaveKeys[slot], &savedGame, sizeof(Saved2048Game)) == sizeof(Saved2048Game);
   preferences.end();
+  if (success) {
+    for (uint8_t i = 0; i < 16; i++) {
+      if (savedGame.tiles[i] > maxPowerOf2Exponent) {
+        success = false;
+        break;
+      }
+    }
+  }
   if (!success) {
     return false;
   }
@@ -1561,13 +1587,19 @@ bool cleanup2048Saves() {
       break;
     }
 
-    uint32_t highestTile = 0;
+    uint8_t highestExponent = 0;
+    bool validTiles = true;
     for (uint8_t i = 0; i < 16; i++) {
-      if (savedGame.tiles[i] > highestTile) {
-        highestTile = savedGame.tiles[i];
+      if (savedGame.tiles[i] > maxPowerOf2Exponent) {
+        validTiles = false;
+        break;
+      }
+      if (savedGame.tiles[i] > highestExponent) {
+        highestExponent = savedGame.tiles[i];
       }
     }
-    if (highestTile < 8 || savedGame.gameOver > 1) {
+    if (!validTiles || tileValueFromExponent(highestExponent) < 8 ||
+        savedGame.gameOver > 1) {
       changed = true;
       continue;
     }
@@ -1591,13 +1623,19 @@ bool cleanup2048Saves() {
                                     sizeof(Saved2048Game)) != sizeof(Saved2048Game)) {
       success = false;
     } else {
-      uint32_t highestTile = 0;
+      uint8_t highestExponent = 0;
+      bool validTiles = true;
       for (uint8_t i = 0; i < 16; i++) {
-        if (lastGame.tiles[i] > highestTile) {
-          highestTile = lastGame.tiles[i];
+        if (lastGame.tiles[i] > maxPowerOf2Exponent) {
+          validTiles = false;
+          break;
+        }
+        if (lastGame.tiles[i] > highestExponent) {
+          highestExponent = lastGame.tiles[i];
         }
       }
-      if (highestTile < 8 || lastGame.gameOver > 1) {
+      if (!validTiles || tileValueFromExponent(highestExponent) < 8 ||
+          lastGame.gameOver > 1) {
         removeLastGame = true;
         removeLastSlot = true;
         changed = true;
@@ -2016,7 +2054,7 @@ void Game2048() {
 
 //2248--------------------------------
 const uint8_t board2248Size = 4;
-uint32_t board2248[board2248Size][board2248Size];
+uint8_t board2248[board2248Size][board2248Size];
 uint32_t score2248 = 0;
 uint32_t bestScore2248 = 0;
 uint8_t cursor2248Row = 0;
@@ -2085,20 +2123,20 @@ void fill2248EmptyCells() {
     uint8_t cell = emptyCells[random(0, emptyCount)];
     uint8_t roll = random(0, 10);
     board2248[cell / board2248Size][cell % board2248Size] =
-      roll < 6 ? 2 : roll < 9 ? 4 : 8;
+      roll < 6 ? 1 : roll < 9 ? 2 : 3;
   }
 }
 
 uint32_t highestTile2248() {
-  uint32_t highest = 0;
+  uint8_t highestExponent = 0;
   for (uint8_t row = 0; row < board2248Size; row++) {
     for (uint8_t column = 0; column < board2248Size; column++) {
-      if (board2248[row][column] > highest) {
-        highest = board2248[row][column];
+      if (board2248[row][column] > highestExponent) {
+        highestExponent = board2248[row][column];
       }
     }
   }
-  return highest;
+  return tileValueFromExponent(highestExponent);
 }
 
 Saved2248Game capture2248Game() {
@@ -2117,15 +2155,16 @@ bool valid2248Save(const Saved2248Game &savedGame) {
   if (savedGame.gameOver > 1) {
     return false;
   }
-  uint32_t highestTile = 0;
+  uint8_t highestExponent = 0;
   for (uint8_t i = 0; i < board2248Size * board2248Size; i++) {
-    if (savedGame.tiles[i] == 0) {
+    if (savedGame.tiles[i] == 0 || savedGame.tiles[i] > maxPowerOf2Exponent) {
       return false;
     }
-    if (savedGame.tiles[i] > highestTile) {
-      highestTile = savedGame.tiles[i];
+    if (savedGame.tiles[i] > highestExponent) {
+      highestExponent = savedGame.tiles[i];
     }
   }
+  uint32_t highestTile = tileValueFromExponent(highestExponent);
   return highestTile != 0 && savedGame.highestTile == highestTile;
 }
 
@@ -2481,11 +2520,11 @@ bool cleanup2248Saves() {
   return success;
 }
 
-bool canLink2248(uint32_t first, uint32_t second) {
+bool canLink2248(uint8_t first, uint8_t second) {
   return first != 0 && second != 0 &&
     (first == second ||
-     (first > second && first % 2 == 0 && first / 2 == second) ||
-     (second > first && second % 2 == 0 && second / 2 == first));
+     (first > second && first - second == 1) ||
+     (second > first && second - first == 1));
 }
 
 bool isIn2248Chain(uint8_t cell) {
@@ -2501,7 +2540,7 @@ bool board2248HasMoves() {
   bool hasEmptyCell = false;
   for (uint8_t row = 0; row < board2248Size; row++) {
     for (uint8_t column = 0; column < board2248Size; column++) {
-      uint32_t value = board2248[row][column];
+      uint8_t value = board2248[row][column];
       if (value == 0) {
         hasEmptyCell = true;
         continue;
@@ -2530,7 +2569,7 @@ void start2248Game() {
     for (uint8_t row = 0; row < board2248Size; row++) {
       for (uint8_t column = 0; column < board2248Size; column++) {
         uint8_t roll = random(0, 10);
-        board2248[row][column] = roll < 5 ? 2 : roll < 9 ? 4 : 8;
+        board2248[row][column] = roll < 5 ? 1 : roll < 9 ? 2 : 3;
       }
     }
   } while (!board2248HasMoves());
@@ -2663,18 +2702,20 @@ void finish2248Chain() {
   uint64_t chainSum = 0;
   for (uint8_t i = 0; i < chain2248Length; i++) {
     uint8_t cell = chain2248[i];
-    uint32_t value = board2248[cell / board2248Size][cell % board2248Size];
+    uint32_t value = tileValueFromExponent(
+      board2248[cell / board2248Size][cell % board2248Size]);
     chainSum += value;
     if (i + 1 < chain2248Length) {
       board2248[cell / board2248Size][cell % board2248Size] = 0;
     }
   }
   uint8_t finalCell = chain2248[chain2248Length - 1];
-  uint32_t mergedValue = 1;
-  while (mergedValue <= chainSum / 2 && mergedValue <= UINT32_MAX / 2) {
-    mergedValue *= 2;
+  uint8_t mergedExponent = 0;
+  while (chainSum > 1 && mergedExponent < maxPowerOf2Exponent) {
+    chainSum >>= 1;
+    mergedExponent++;
   }
-  board2248[finalCell / board2248Size][finalCell % board2248Size] = mergedValue;
+  board2248[finalCell / board2248Size][finalCell % board2248Size] = mergedExponent;
   fill2248EmptyCells();
   score2248 = highestTile2248();
   if (score2248 > bestScore2248) bestScore2248 = score2248;
@@ -2706,7 +2747,7 @@ void draw2248Board() {
       int x = board2048X + column * (board2048CellWidth + board2048Gap);
       int y = board2048Y + row * (board2048CellHeight + board2048Gap);
       uint8_t cell = row * board2248Size + column;
-      uint32_t value = board2248[row][column];
+      uint32_t value = tileValueFromExponent(board2248[row][column]);
       bool selected = isIn2248Chain(cell);
       bool cursor = row == cursor2248Row && column == cursor2248Column;
       if (cursor || selected) {
@@ -3110,9 +3151,9 @@ const int dropMergeBoardY = 17;
 const int dropMergeCellWidth = 28;
 const int dropMergeCellHeight = 8;
 const int dropMergeGap = 2;
-uint32_t dropMergeBoard[dropMergeSize][dropMergeSize];
+uint8_t dropMergeBoard[dropMergeSize][dropMergeSize];
 uint32_t dropMergeScore = 0;
-uint32_t dropMergeTile = 2;
+uint8_t dropMergeTile = 1;
 uint8_t dropMergeColumn = 1;
 bool dropMergeStarted = false;
 bool dropMergeGameOver = false;
@@ -3141,8 +3182,8 @@ uint8_t dropMergeSavedSlotNumber = 0;
 unsigned long dropMergeSaveNoticeStarted = 0;
 bool dropMergeSaveExists[maxDropMergeSaves] = {};
 
-uint32_t randomDropMergeTile() {
-  return random(0, 10) == 0 ? 4 : 2;
+uint8_t randomDropMergeTile() {
+  return random(0, 10) == 0 ? 2 : 1;
 }
 
 void startDropMergeGame() {
@@ -3165,15 +3206,15 @@ void startDropMergeGame() {
 }
 
 uint32_t highestDropMergeTile() {
-  uint32_t highestTile = 0;
+  uint8_t highestExponent = 0;
   for (uint8_t row = 0; row < dropMergeSize; row++) {
     for (uint8_t column = 0; column < dropMergeSize; column++) {
-      if (dropMergeBoard[row][column] > highestTile) {
-        highestTile = dropMergeBoard[row][column];
+      if (dropMergeBoard[row][column] > highestExponent) {
+        highestExponent = dropMergeBoard[row][column];
       }
     }
   }
-  return highestTile;
+  return tileValueFromExponent(highestExponent);
 }
 
 void compactDropMergeBoard(uint8_t &activeRow, uint8_t activeColumn) {
@@ -3200,7 +3241,7 @@ void resolveDropMerge(uint8_t row, uint8_t column) {
   while (true) {
     int8_t mergeRow = -1;
     int8_t mergeColumn = -1;
-    uint32_t value = dropMergeBoard[row][activeColumn];
+    uint8_t value = dropMergeBoard[row][activeColumn];
     if (value > 0 && row + 1 < dropMergeSize &&
         dropMergeBoard[row + 1][activeColumn] == value) {
       mergeRow = row + 1;
@@ -3225,7 +3266,7 @@ void resolveDropMerge(uint8_t row, uint8_t column) {
         for (uint8_t scanColumn = 0;
              scanColumn < dropMergeSize && mergeRow < 0; scanColumn++) {
           value = dropMergeBoard[scanRow][scanColumn];
-          if (value == 0 || value > 0xFFFFFFFFUL / 2) {
+          if (value == 0 || value >= maxPowerOf2Exponent) {
             continue;
           }
           if (scanRow + 1 < dropMergeSize &&
@@ -3249,10 +3290,10 @@ void resolveDropMerge(uint8_t row, uint8_t column) {
     }
 
     value = dropMergeBoard[row][activeColumn];
-    if (value > 0xFFFFFFFFUL / 2) {
+    if (value >= maxPowerOf2Exponent) {
       break;
     }
-    uint32_t mergedValue = value * 2;
+    uint8_t mergedValue = value + 1;
     dropMergeBoard[row][activeColumn] = mergedValue;
     dropMergeBoard[mergeRow][mergeColumn] = 0;
     compactDropMergeBoard(row, activeColumn);
@@ -3343,14 +3384,14 @@ void drawDropMergeGame() {
   } else {
     int previewX = dropMergeBoardX +
                    dropMergeColumn * (dropMergeCellWidth + dropMergeGap);
-    drawDropMergeTile(dropMergeTile, previewX, 8, true);
+    drawDropMergeTile(tileValueFromExponent(dropMergeTile), previewX, 8, true);
     for (uint8_t row = 0; row < dropMergeSize; row++) {
       for (uint8_t column = 0; column < dropMergeSize; column++) {
         int x = dropMergeBoardX +
                 column * (dropMergeCellWidth + dropMergeGap);
         int y = dropMergeBoardY +
                 row * (dropMergeCellHeight + dropMergeGap);
-        uint32_t value = dropMergeBoard[row][column];
+        uint32_t value = tileValueFromExponent(dropMergeBoard[row][column]);
         if (value == 0) {
           display.drawRoundRect(x, y, dropMergeCellWidth,
                                dropMergeCellHeight, 2, SSD1306_WHITE);
@@ -3535,21 +3576,25 @@ bool loadDropMergeGame(uint8_t slot) {
     preferences.getBytes(key, &savedGame, sizeof(savedGame)) ==
       sizeof(savedGame) &&
     savedGame.gameOver <= 1 &&
-    (savedGame.nextTile == 2 || savedGame.nextTile == 4);
+    (savedGame.nextTile == 1 || savedGame.nextTile == 2);
   preferences.end();
   if (!success) {
     return false;
   }
 
-  uint32_t highestTile = 0;
+  uint8_t highestExponent = 0;
   for (uint8_t row = 0; row < dropMergeSize; row++) {
     for (uint8_t column = 0; column < dropMergeSize; column++) {
-      uint32_t value = savedGame.tiles[row * dropMergeSize + column];
-      if (value > highestTile) {
-        highestTile = value;
+      uint8_t value = savedGame.tiles[row * dropMergeSize + column];
+      if (value > maxPowerOf2Exponent) {
+        return false;
+      }
+      if (value > highestExponent) {
+        highestExponent = value;
       }
     }
   }
+  uint32_t highestTile = tileValueFromExponent(highestExponent);
   if (highestTile != savedGame.highestTile) {
     return false;
   }
